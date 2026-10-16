@@ -5,11 +5,13 @@
   substituido: vira `--encadear '<original>'`, e a linha que a pessoa via continua a mesma.
 - Notification -> hooks/notificacao-sessao.py (marca a sessao que precisa de voce), somado aos
   hooks que ja existirem.
+- PermissionRequest -> hooks/permissao-sessao.py, so com --approvals: o mapa passa a responder os
+  pedidos de permissao de sessoes do terminal e do VS Code.
 
 Antes de gravar, copia o settings.json para settings.json.bak-mapa-agentes-<data>. Idempotente.
 `remover` desfaz exatamente isso (e devolve o statusLine original).
 
-Uso: python3 configurar_claude.py install|uninstall [--settings caminho]
+Uso: python3 configurar_claude.py install|uninstall [--approvals] [--settings caminho]
 So biblioteca padrao.
 """
 
@@ -26,6 +28,10 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.expanduser('~/.claude/settings.json')
 MARCA_USO = 'status-uso.py'
 MARCA_ALERTA = 'notificacao-sessao'
+MARCA_PERMISSAO = 'permissao-sessao'
+# o hook espera a resposta do mapa enquanto o dialogo do terminal segue aberto; sai sozinho quando
+# alguem responde, entao o timeout so limita quanto tempo o pedido fica respondivel pelo mapa
+TIMEOUT_PERMISSAO = 600
 
 
 def comando_uso(pasta, original=None):
@@ -35,6 +41,41 @@ def comando_uso(pasta, original=None):
 
 def comando_alerta(pasta):
     return 'python3 %s' % shlex.quote(os.path.join(pasta, 'hooks', 'notificacao-sessao.py'))
+
+
+def comando_permissao(pasta):
+    return 'python3 %s' % shlex.quote(os.path.join(pasta, 'hooks', 'permissao-sessao.py'))
+
+
+def acrescentar(hooks, evento, marca, comando, timeout):
+    """Acrescenta o hook ao evento se nenhum com a marca existir. Devolve True se acrescentou."""
+    lista = hooks.setdefault(evento, [])
+    if any(marca in str(h.get('command', '')) for grupo in lista if isinstance(grupo, dict)
+           for h in grupo.get('hooks', []) if isinstance(h, dict)):
+        return False
+    lista.append({'hooks': [{'type': 'command', 'command': comando, 'timeout': timeout}]})
+    return True
+
+
+def retirar(hooks, evento, script):
+    """Tira do evento os hooks que rodam `script`. Devolve True se tirou algum."""
+    lista = hooks.get(evento)
+    if not isinstance(lista, list):
+        return False
+    novos, tirou = [], False
+    for grupo in lista:
+        if isinstance(grupo, dict) and isinstance(grupo.get('hooks'), list):
+            restantes = [h for h in grupo['hooks'] if script not in str(h.get('command', ''))]
+            tirou = tirou or len(restantes) < len(grupo['hooks'])
+            if not restantes:
+                continue
+            grupo = dict(grupo, hooks=restantes)
+        novos.append(grupo)
+    if novos:
+        hooks[evento] = novos
+    else:
+        hooks.pop(evento, None)
+    return tirou
 
 
 def original_encadeado(comando):
@@ -76,7 +117,7 @@ def gravar(caminho, dados):
     os.replace(tmp, caminho)
 
 
-def instalar(dados, pasta=AQUI):
+def instalar(dados, pasta=AQUI, aprovacoes=False):
     """Devolve (dados, mensagens). Nao grava nada."""
     msgs = []
     atual = dados.get('statusLine')
@@ -93,14 +134,15 @@ def instalar(dados, pasta=AQUI):
     hooks = dados.setdefault('hooks', {})
     if not isinstance(hooks, dict):
         raise ValueError('"hooks" in settings.json is not an object')
-    lista = hooks.setdefault('Notification', [])
-    ja = any(MARCA_ALERTA in str(h.get('command', '')) for grupo in lista if isinstance(grupo, dict)
-             for h in grupo.get('hooks', []) if isinstance(h, dict))
-    if ja:
-        msgs.append('Notification: "needs you" alert already present')
-    else:
-        lista.append({'hooks': [{'type': 'command', 'command': comando_alerta(pasta), 'timeout': 10}]})
+    if acrescentar(hooks, 'Notification', MARCA_ALERTA, comando_alerta(pasta), 10):
         msgs.append('Notification: "needs you" alert added')
+    else:
+        msgs.append('Notification: "needs you" alert already present')
+    if aprovacoes:
+        if acrescentar(hooks, 'PermissionRequest', MARCA_PERMISSAO, comando_permissao(pasta), TIMEOUT_PERMISSAO):
+            msgs.append('PermissionRequest: answering terminal/VS Code permission prompts from the map added')
+        else:
+            msgs.append('PermissionRequest: approvals from the map already present')
     return dados, msgs
 
 
@@ -118,23 +160,13 @@ def remover(dados, pasta=AQUI):
         else:
             del dados['statusLine']
             msgs.append('statusLine: removed')
-    script_alerta = os.path.join(pasta, 'hooks', 'notificacao-sessao.py')
-    hooks = dados.get('hooks') if isinstance(dados.get('hooks'), dict) else {}
-    lista = hooks.get('Notification')
-    if isinstance(lista, list):
-        novos = []
-        for grupo in lista:
-            if isinstance(grupo, dict) and isinstance(grupo.get('hooks'), list):
-                grupo = dict(grupo, hooks=[h for h in grupo['hooks'] if script_alerta not in str(h.get('command', ''))])
-                if not grupo['hooks']:
-                    msgs.append('Notification: alert removed')
-                    continue
-            novos.append(grupo)
-        if novos:
-            hooks['Notification'] = novos
-        else:
-            hooks.pop('Notification', None)
-        if not hooks and 'hooks' in dados:
+    hooks = dados.get('hooks')
+    if isinstance(hooks, dict):
+        if retirar(hooks, 'Notification', os.path.join(pasta, 'hooks', 'notificacao-sessao.py')):
+            msgs.append('Notification: alert removed')
+        if retirar(hooks, 'PermissionRequest', os.path.join(pasta, 'hooks', 'permissao-sessao.py')):
+            msgs.append('PermissionRequest: approvals from the map removed')
+        if not hooks:
             del dados['hooks']
     return dados, msgs
 
@@ -143,10 +175,16 @@ def main():
     parser = argparse.ArgumentParser(description='Agent Map hooks in the Claude Code settings.json')
     parser.add_argument('acao', choices=('install', 'uninstall', 'instalar', 'remover'))
     parser.add_argument('--settings', default=SETTINGS)
+    parser.add_argument('--approvals', action='store_true',
+                        help='also let the map answer permission prompts of terminal and VS Code sessions')
     args = parser.parse_args()
     try:
         antes = ler(args.settings)
-        dados, msgs = (instalar if args.acao in ('install', 'instalar') else remover)(json.loads(json.dumps(antes)))
+        copia = json.loads(json.dumps(antes))
+        if args.acao in ('install', 'instalar'):
+            dados, msgs = instalar(copia, aprovacoes=args.approvals)
+        else:
+            dados, msgs = remover(copia)
     except ValueError as e:
         sys.exit('settings.json: %s (nothing was changed)' % e)
     if dados != antes:

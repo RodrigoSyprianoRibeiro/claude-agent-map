@@ -98,6 +98,10 @@
   #detalhe .bloco { margin: 12px 0 4px; font-size: 11px; letter-spacing: 0.12em; color: var(--suave); text-transform: uppercase; }
   #detalhe .texto { background: rgba(255,255,255,0.04); border-radius: 7px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; }
   #detalhe a { color: var(--destaque); }
+  #detalhe .pedido { margin: 12px 0; padding: 4px 10px 10px; border: 1px solid var(--atencao); border-radius: 9px; background: rgba(255,59,79,0.07); }
+  #detalhe .pedido .bloco { color: #ffc2c8; }
+  #detalhe .pedido .pd-ferr { font-weight: 600; margin-bottom: 6px; word-break: break-word; }
+  #detalhe .pedido pre.texto { margin: 0; max-height: 180px; overflow: auto; font-size: 12px; }
   .reserva { border: 1px dashed var(--borda); border-radius: 8px; padding: 14px; color: var(--suave); text-align: center; margin-top: 14px; }
   .arvore { margin: 4px 0 0 4px; }
   .sub { position: relative; padding: 6px 0 6px 18px; border-left: 1px solid var(--borda); }
@@ -592,12 +596,22 @@ const EN = {
   'Somente leitura: sessão fechada.': 'Read-only: session closed.',
   'Somente leitura: para escrever, use "Abrir conversa" no detalhe.': 'Read-only: to write, use "Open chat" in the details.',
   'Somente leitura: esta sessão está aberta no VSCode.': 'Read-only: this session is open in VS Code.',
+  'Somente leitura: esta sessão está aberta num terminal.': 'Read-only: this session is open in a terminal.',
+  'Aberta num terminal: para assumir aqui, encerre a sessão no terminal antes. Duas pontas escrevendo na mesma conversa a corromperiam.':
+    'Open in a terminal: to take over here, end the session in the terminal first. Two ends writing to the same conversation would corrupt it.',
   'Assumir aqui': 'Take over here',
   'Assumindo…': 'Taking over…',
   // acoes sobre sessoes
   'Parar a sessão em segundo plano "{0}"?\n\nEla é encerrada (a conversa fica salva e pode ser retomada).':
     'Stop the background session "{0}"?\n\nIt will be ended (the chat is saved and can be resumed).',
   'Não parou: {0}': 'Could not stop: {0}',
+  'Pedido de permissão': 'Permission request',
+  'Permitir': 'Allow',
+  'Negar': 'Deny',
+  'O terminal também continua aceitando a resposta: vale a primeira.': 'The terminal still accepts an answer too: the first one wins.',
+  'Não respondeu: {0}': 'Could not answer: {0}',
+  'Permitido.': 'Allowed.',
+  'Negado.': 'Denied.',
   'Sessão parada.': 'Session stopped.',
   'Não foi possível assumir ({0})': 'Could not take over ({0})',
   'Sessão retomada em segundo plano.': 'Session resumed in the background.',
@@ -678,6 +692,8 @@ const EN = {
   'pasta inexistente ou fora da home': 'folder does not exist or is outside home',
   'tipo nao permitido (use png, jpeg, webp ou gif)': 'type not allowed (use png, jpeg, webp or gif)',
   'arquivo vazio ou maior que 15 MB': 'file is empty or larger than 15 MB',
+  'pedido ou decisao invalida': 'invalid request or decision',
+  'pedido nao esta mais aberto (respondido no terminal?)': 'this request is no longer open (answered in the terminal?)',
 };
 // mensagens do servidor com parte variavel
 const EN_SERVIDOR = [
@@ -2808,6 +2824,9 @@ function abrirConversaDaSessao(s) {
   else if (/^[0-9a-f-]{36}$/i.test(s.id)) verConversa(s);
 }
 
+// sessao interativa aberta num terminal comum (entrypoint "cli"); as do VSCode vem como "claude-vscode"
+function noTerminal(s) { return s.entrada === 'cli' && s.tipo !== 'bg' && s.tipo !== 'background'; }
+
 // aba so de leitura: qualquer sessao (aberta no VSCode ou fechada), sem attach
 function verConversa(s) {
   const chave = 'ver:' + s.id;
@@ -2817,7 +2836,8 @@ function verConversa(s) {
   t.aba.title = tr('Somente leitura');
   const bg = s.tipo === 'bg' || s.tipo === 'background';
   const nota = el('div', 'nota-leitura', !s.aberta ? tr('Somente leitura: sessão fechada.')
-    : bg ? tr('Somente leitura: para escrever, use "Abrir conversa" no detalhe.') : tr('Somente leitura: esta sessão está aberta no VSCode.'));
+    : bg ? tr('Somente leitura: para escrever, use "Abrir conversa" no detalhe.')
+      : noTerminal(s) ? tr('Somente leitura: esta sessão está aberta num terminal.') : tr('Somente leitura: esta sessão está aberta no VSCode.'));
   if (!s.aberta) {
     const b = el('button', 'bt', tr('Assumir aqui'));
     b.addEventListener('click', async () => { if (await assumirSessao(s, b)) fecharAba(chave); });
@@ -3130,7 +3150,7 @@ function atualizarDetalhe(abrir) {
   const t = agora();
   const aproximado = !s.inicioTurno && !!s.inicioTurnoAproximado && s.coluna === 'trabalhando';
   const emAndamento = (s.inicioTurno && (!s.fimTurno || s.fimTurno < s.inicioTurno)) || aproximado;
-  const assinatura = JSON.stringify([s.id, s.coluna, s.titulo, s.branch, s.inicioTurno, s.inicioTurnoAproximado, s.fimTurno, s.ultimoPrompt, s.ultimaResposta, s.prs, s.custo, s.aberta, s.tipo, s.jobId]);
+  const assinatura = JSON.stringify([s.id, s.coluna, s.titulo, s.branch, s.inicioTurno, s.inicioTurnoAproximado, s.fimTurno, s.ultimoPrompt, s.ultimaResposta, s.prs, s.custo, s.aberta, s.tipo, s.jobId, s.pedido && s.pedido.id]);
   if (!abrir && assinatura === assinaturaDetalhe) { atualizarTempoDetalhe(s, t, emAndamento); return; }
   assinaturaDetalhe = assinatura;
   painel.textContent = '';
@@ -3143,6 +3163,7 @@ function atualizarDetalhe(abrir) {
   const selo = el('span', 'selo', NOME_COLUNA[s.coluna]);
   selo.style.color = rgba(COR[s.coluna], 1);
   painel.append(selo);
+  if (s.pedido) painel.append(caixaDoPedido(s.pedido));
 
   const dl = el('dl');
   const linha = (rot, val, id) => { const dd = el('dd', null, val); if (id) dd.id = id; dl.append(el('dt', null, rot), dd); };
@@ -3201,13 +3222,41 @@ function atualizarDetalhe(abrir) {
   }
   painel.append(acoes);
   if (s.aberta && !bg) {
-    painel.append(el('div', 'nota', tr('Aberta numa aba do VSCode: para assumir aqui, feche a aba no VSCode antes. Duas pontas escrevendo na mesma conversa a corromperiam.')));
+    painel.append(el('div', 'nota', noTerminal(s)
+      ? tr('Aberta num terminal: para assumir aqui, encerre a sessão no terminal antes. Duas pontas escrevendo na mesma conversa a corromperiam.')
+      : tr('Aberta numa aba do VSCode: para assumir aqui, feche a aba no VSCode antes. Duas pontas escrevendo na mesma conversa a corromperiam.')));
   }
   const exEl = el('div'); exEl.id = 'd-extra';
   painel.append(exEl);
   renderExtra();
   painel.classList.add('aberto');
   atualizarTempoDetalhe(s, t, emAndamento);
+}
+// pedido de permissao de sessao do terminal/VS Code (hook PermissionRequest, opcional): o dialogo segue
+// aberto no terminal, e vale a primeira resposta, de la ou daqui
+function caixaDoPedido(p) {
+  const caixa = el('div', 'pedido');
+  caixa.append(el('div', 'bloco', tr('Pedido de permissão')));
+  caixa.append(el('div', 'pd-ferr', p.ferramenta + (p.descricao ? ' · ' + p.descricao : '')));
+  caixa.append(el('pre', 'texto', p.resumo || '—'));
+  const ops = el('div', 'acoes');
+  const sim = el('button', 'bt', tr('Permitir'));
+  const nao = el('button', 'bt perigo', tr('Negar'));
+  sim.addEventListener('click', () => responderPedido(p, 'allow', [sim, nao]));
+  nao.addEventListener('click', () => responderPedido(p, 'deny', [sim, nao]));
+  ops.append(sim, nao);
+  caixa.append(ops, el('div', 'nota', tr('O terminal também continua aceitando a resposta: vale a primeira.')));
+  return caixa;
+}
+async function responderPedido(p, decisao, botoes) {
+  for (const b of botoes) b.disabled = true;
+  const r = await postar('/api/permissao', { id: p.id, decisao });
+  if (!r.ok) {
+    for (const b of botoes) b.disabled = false;
+    aviso(tr('Não respondeu: {0}', trServidor(r.dados.erro) || r.status), true);
+    return;
+  }
+  aviso(decisao === 'allow' ? tr('Permitido.') : tr('Negado.'));  // a caixa some no proximo /api/estado
 }
 function atualizarTempoDetalhe(s, t, emAndamento) {
   const set = (id, v) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; };

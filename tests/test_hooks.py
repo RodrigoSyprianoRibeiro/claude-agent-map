@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,19 @@ class TestConfigurarClaude(unittest.TestCase):
         dados, _ = cc.instalar(antes, PASTA)
         self.assertEqual(len(dados['hooks']['Notification']), 1)
 
+    def test_aprovacoes_so_com_a_opcao_e_saem_na_remocao(self):
+        sem, _ = cc.instalar({}, PASTA)
+        self.assertNotIn('PermissionRequest', sem['hooks'])
+        com, _ = cc.instalar({}, PASTA, aprovacoes=True)
+        h = com['hooks']['PermissionRequest'][0]['hooks'][0]
+        self.assertEqual((h['command'], h['timeout']), ("python3 '/opt/mapa agentes/hooks/permissao-sessao.py'", 600))
+        de_novo, _ = cc.instalar(json.loads(json.dumps(com)), PASTA, aprovacoes=True)
+        self.assertEqual(de_novo, com)
+        outro = {'hooks': {'PermissionRequest': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'guard.sh'}]}]}}
+        dados, _ = cc.instalar(json.loads(json.dumps(outro)), PASTA, aprovacoes=True)
+        self.assertEqual(len(dados['hooks']['PermissionRequest']), 2)  # o de outra ferramenta continua
+        self.assertEqual(cc.remover(dados, PASTA)[0]['hooks'], outro['hooks'])
+
     def test_grava_com_backup(self):
         pasta = tempfile.mkdtemp()
         arq = os.path.join(pasta, 'settings.json')
@@ -75,6 +89,71 @@ class TestHookAlerta(unittest.TestCase):
         self.assertEqual(self.rodar(json.dumps({'session_id': '../../x'}), home).returncode, 0)
         self.assertEqual(os.listdir(os.path.join(home, '.claude', 'state', 'atencao')), ['abc-1.json'])
         self.assertEqual(self.rodar('nao e json', home).returncode, 0)
+
+
+class TestHookPermissao(unittest.TestCase):
+    """O hook de verdade, num subprocesso com HOME temporaria. A "sessao" e este processo de teste
+    (vivo enquanto o teste roda); o status do registro faz o papel do dialogo no terminal."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.sessoes = os.path.join(self.home, '.claude', 'sessions')
+        self.pedidos = os.path.join(self.home, '.claude', 'state', 'pedidos')
+        os.makedirs(self.sessoes)
+        self.registro('waiting')
+
+    def registro(self, status, kind='interactive'):
+        with open(os.path.join(self.sessoes, '123.json'), 'w') as f:
+            json.dump({'pid': os.getpid(), 'procStart': None, 'sessionId': 's-1', 'kind': kind, 'status': status}, f)
+
+    def iniciar(self):
+        env = dict(os.environ, HOME=self.home)
+        p = subprocess.Popen([sys.executable, os.path.join(RAIZ, 'hooks', 'permissao-sessao.py')], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True, env=env)
+        p.stdin.write(json.dumps({'session_id': 's-1', 'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash',
+                                  'tool_input': {'command': 'npm test', 'description': 'Roda os testes'}}))
+        p.stdin.close()
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        self.addCleanup(p.stdout.close)
+        return p
+
+    def saida(self, p):
+        p.wait(timeout=5)
+        return p.stdout.read()
+
+    def esperar_pedido(self):
+        limite = time.time() + 5
+        while time.time() < limite:
+            achados = [n for n in os.listdir(self.pedidos) if n.endswith('.json')] if os.path.isdir(self.pedidos) else []
+            if achados:
+                with open(os.path.join(self.pedidos, achados[0])) as f:
+                    return json.load(f)
+            time.sleep(0.05)
+        self.fail('o hook nao gravou o pedido')
+
+    def test_decisao_do_mapa_vira_a_resposta_do_hook(self):
+        p = self.iniciar()
+        pedido = self.esperar_pedido()
+        self.assertEqual((pedido['ferramenta'], pedido['resumo'], pedido['descricao']), ('Bash', 'npm test', 'Roda os testes'))
+        with open(os.path.join(self.pedidos, pedido['id'] + '.decisao'), 'w') as f:
+            json.dump({'decisao': 'allow'}, f)
+        self.assertEqual(json.loads(self.saida(p))['hookSpecificOutput']['decision'], {'behavior': 'allow'})
+        self.assertEqual(os.listdir(self.pedidos), [])
+
+    def test_resposta_no_terminal_encerra_o_hook_sem_decidir(self):
+        p = self.iniciar()
+        self.esperar_pedido()
+        self.registro('busy')  # o terminal respondeu: o dialogo fechou
+        self.assertEqual(self.saida(p), '')
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(os.listdir(self.pedidos), [])
+
+    def test_sessao_background_ou_sem_registro_sai_na_hora(self):
+        self.registro('waiting', kind='bg')
+        self.assertEqual(self.saida(self.iniciar()), '')
+        os.remove(os.path.join(self.sessoes, '123.json'))
+        self.assertEqual(self.saida(self.iniciar()), '')
+        self.assertFalse(os.path.isdir(self.pedidos))
 
 
 if __name__ == '__main__':

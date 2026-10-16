@@ -263,6 +263,30 @@ class TestPainel(unittest.TestCase):
         self.assertFalse(painel.processo_vivo(os.getpid(), '1'))  # PID reaproveitado
         self.assertFalse(painel.processo_vivo(999999999, None))
 
+    def pedido(self, pid, sessao, hook_pid, ts=1.0, **extra):
+        os.makedirs(os.path.join(self.base, 'state', 'pedidos'), exist_ok=True)
+        with open(os.path.join(self.base, 'state', 'pedidos', pid + '.json'), 'w') as arq:
+            json.dump(dict({'id': pid, 'sessao': sessao, 'ts': ts, 'ferramenta': 'Bash', 'resumo': 'npm test',
+                            'pid': hook_pid, 'procStart': None}, **extra), arq)
+
+    def test_pedidos_so_de_hook_vivo_e_id_valido(self):
+        self.pedido('a' * 16, 's1', os.getpid(), ts=2)
+        self.pedido('b' * 16, 's1', os.getpid(), ts=1)
+        self.pedido('c' * 16, 's2', 999999999)  # hook morto a forca: arquivo ficou para tras
+        self.pedido('d' * 16, 's3', os.getpid(), id='../../x')
+        pedidos = self.p.pedidos()
+        self.assertEqual(list(pedidos), ['s1'])
+        self.assertEqual([p['id'] for p in pedidos['s1']], ['b' * 16, 'a' * 16])  # mais antigo primeiro
+        self.assertEqual(pedidos['s1'][0]['resumo'], 'npm test')
+
+    def test_pedido_poe_a_sessao_em_precisa_de_voce_menos_em_background(self):
+        pedidos = [{'id': 'a' * 16}]
+        s = self.p._montar('s1', {'status': 'idle', 'kind': 'interactive'}, time.time(), pedidos)
+        self.assertEqual((s['coluna'], s['pedido']['id']), ('atencao', 'a' * 16))
+        s = self.p._montar('s2', {'status': 'idle', 'kind': 'bg'}, time.time(), pedidos)
+        self.assertEqual((s['coluna'], s['pedido']), ('suaVez', None))
+        self.assertIsNone(self.p._montar('s3', None, time.time(), pedidos)['pedido'])  # fechada
+
 
 class TestNovaSessao(unittest.TestCase):
     def setUp(self):

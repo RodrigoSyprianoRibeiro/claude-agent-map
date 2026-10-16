@@ -11,6 +11,7 @@ Um mapa vivo de todas as sessões do [Claude Code](https://claude.com/claude-cod
 - **Mapa de todos os projetos:** sessões abertas no terminal, no VS Code ou em segundo plano, e as fechadas dos últimos 14 dias.
 - **Quem precisa de você aparece primeiro:** a sessão que pede permissão fica vermelha, com contador no topo e notificação na área de trabalho.
 - **Conversa embutida:** abre a conversa de qualquer sessão em segundo plano (`claude --bg`), envia mensagens e imagens, troca modelo e esforço, aprova permissões por botões. O terminal de verdade fica a um clique.
+- **Aprovar pelo mapa (opcional):** responde também os pedidos de permissão de sessões abertas no terminal ou no VS Code, sem sair do mapa. Veja `--approvals` abaixo.
 - **Nova sessão em um clique** no projeto selecionado; a aba ganha o título da sessão assim que ele existe.
 - **Vários agentes lado a lado**, em colunas.
 - **Uso do plano** (janelas de 5 h e de 7 dias) sempre à vista.
@@ -50,6 +51,14 @@ O instalador:
    - `Notification` → `hooks/notificacao-sessao.py`, que marca a sessão que precisa de você. É somado aos hooks que você já tiver.
 
 Use `./install.sh --no-hooks` para não mexer no `settings.json`. Rode o instalador de novo sempre que atualizar o repositório ou mudar o config.
+
+### Aprovações para sessões do terminal e do VS Code (opcional)
+
+```bash
+./install.sh --approvals
+```
+
+Registra também um hook `PermissionRequest` (`hooks/permissao-sessao.py`). Quando uma sessão do terminal ou do VS Code pede permissão, o detalhe da sessão mostra a ferramenta e o comando, com os botões **Permitir** e **Negar**. O pedido continua aberto no terminal, e vale a primeira resposta, de lá ou do mapa. O mapa nunca escreve no terminal dessas sessões: a decisão volta pelo hook. Vem desligado porque deixa o mapa aprovar comandos em qualquer sessão.
 
 ## Configuração (opcional)
 
@@ -95,14 +104,15 @@ Sem configuração, cada pasta de `~/dev` vira uma região no mapa. Para agrupar
 - A interface segue o idioma do navegador (português ou inglês); force com `?lang=pt` ou `?lang=en`.
 - **Atalhos:** `1` tudo, `2` a `9` workspaces, `0` enquadrar, `/` buscar, `+` e `-` zoom, `Esc` fechar o detalhe, `Ctrl+Esc` alternar entre conversa e terminal.
 - Arraste os nós para reorganizar; a posição fica salva.
-- Sessões abertas no VS Code ou num terminal comum aparecem em **modo leitura**. Para conversar pelo mapa, use **Assumir aqui** numa sessão fechada ou crie a sessão pelo `+ sessão`.
+- Sessões abertas no VS Code ou num terminal comum aparecem em **modo leitura** (com `--approvals`, dá para responder os pedidos de permissão delas). Para conversar pelo mapa, use **Assumir aqui** numa sessão fechada ou crie a sessão pelo `+ sessão`.
 
 ## Segurança
 
 Os transcritos do Claude Code têm comandos, caminhos e às vezes segredos, então o servidor:
 
 - escuta só em `127.0.0.1` e recusa requisições com `Host` diferente (proteção contra DNS rebinding);
-- exige `Origin` local e um token gerado a cada início, que só a página servida conhece, em toda ação que executa algo (criar sessão, terminal, anexos);
+- exige `Origin` local e um token gerado a cada início, que só a página servida conhece, em toda ação que executa algo (criar sessão, terminal, anexos, aprovações);
+- só aceita aprovação para um pedido aberto naquele momento, pelo id aleatório dele: a página nunca manda caminho nem comando;
 - nunca aceita caminho vindo da página: a pasta de uma sessão nova sai do layout, e só pastas dentro da sua home.
 
 ## Desinstalar
@@ -129,7 +139,7 @@ E2E=1 E2E_NO=meu-projeto/geral python3 -m unittest discover -s tests -p test_e2e
 
 - Só Linux (usa `/proc`, `systemd --user` e PTY).
 - Lê formatos internos do Claude Code (transcritos `.jsonl`, `~/.claude/sessions`), que podem mudar entre versões.
-- Conversa e terminal embutidos funcionam com sessões em segundo plano (`claude --bg`).
+- Conversa e terminal embutidos funcionam com sessões em segundo plano (`claude --bg`). Sessões do terminal e do VS Code só recebem respostas de permissão (com `--approvals`).
 
 Projeto independente, sem vínculo com a Anthropic. Claude e Claude Code são marcas da Anthropic.
 

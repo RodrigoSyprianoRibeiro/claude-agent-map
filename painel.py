@@ -5,7 +5,9 @@ Junta tres fontes, todas locais:
 - ~/.claude/sessions/<pid>.json: registro de cada sessao aberta (cwd, nome, busy/idle);
 - ~/.claude/projects/<pasta>/<sessao>.jsonl: transcrito (titulo, prompts, cwd atual, PR);
 - ~/.claude/state/atencao/<sessao>.json: gravado pelo hook Notification
-  (hooks/notificacao-sessao.sh) quando a sessao pede permissao ou espera voce.
+  (hooks/notificacao-sessao.sh) quando a sessao pede permissao ou espera voce;
+- ~/.claude/state/pedidos/<id>.json: pedido de permissao aberto, gravado pelo hook PermissionRequest
+  (hooks/permissao-sessao.py, opcional), que espera a resposta dada no mapa.
 
 Separa quem precisa de voce, quem esta trabalhando, quem terminou e espera sua vez e as
 fechadas recentes. Mostra o subprojeto de cada aba: abrindo o VS Code na raiz de um workspace,
@@ -43,6 +45,7 @@ RELISTAR_ARQUIVOS = 30
 MAX_FECHADAS = 200
 MAX_TEXTO = 400
 MAX_PROMPT = 20_000
+ID_PEDIDO = re.compile(r'^[0-9a-f]{16}$')  # secrets.token_hex(8) do hook de permissao
 
 
 def resumir(texto, limite=MAX_TEXTO):
@@ -438,6 +441,25 @@ class Painel:
             return None
         return alerta
 
+    def pedidos(self):
+        """Pedidos de permissao abertos por sessao: so os do hook ainda vivo (ele apaga o seu ao sair,
+        mas um hook morto a forca deixaria o arquivo para tras)."""
+        por_sessao = {}
+        for caminho in glob.glob(os.path.join(self.base, 'state', 'pedidos', '*.json')):
+            try:
+                with open(caminho) as arq:
+                    p = json.load(arq)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(p, dict) or not ID_PEDIDO.match(str(p.get('id'))) or not processo_vivo(p.get('pid'), p.get('procStart')):
+                continue
+            por_sessao.setdefault(p.get('sessao'), []).append({
+                'id': p['id'], 'ts': p.get('ts'), 'ferramenta': resumir(p.get('ferramenta'), 60),
+                'resumo': resumir(p.get('resumo'), 2000), 'descricao': resumir(p.get('descricao'), 300)})
+        for lista in por_sessao.values():
+            lista.sort(key=lambda p: p['ts'] or 0)
+        return por_sessao
+
     def _carregar_historico(self):
         caminho = os.path.join(self.base, 'history.jsonl')
         try:
@@ -473,7 +495,8 @@ class Painel:
             self._listar_transcritos(agora)
             self._carregar_historico()
             abertas = self.sessoes_abertas()
-            sessoes = [self._montar(sid, reg, agora) for sid, reg in abertas.items()]
+            pedidos = self.pedidos()
+            sessoes = [self._montar(sid, reg, agora, pedidos.get(sid)) for sid, reg in abertas.items()]
             fechadas = []
             for sid in self.caminhos:
                 if sid in abertas:
@@ -485,15 +508,17 @@ class Painel:
             sessoes += [self._montar(sid, None, agora) for _, sid in fechadas[:MAX_FECHADAS]]
             return {'geradoEm': agora, 'dias': self.dias, 'sessoes': sessoes}
 
-    def _montar(self, sid, reg, agora):
+    def _montar(self, sid, reg, agora, pedidos=None):
         aberta = reg is not None
         t = self._transcrito(sid, aberta)
         raiz = (reg or {}).get('cwd') or (t.cwd_inicial if t else None)
         alerta = self.atencao(sid, t) if aberta else None
         status = (reg or {}).get('status')
+        # o hook ignora sessoes --bg (o chat do mapa responde por elas); o filtro aqui e so defesa
+        pedido = pedidos[0] if aberta and pedidos and (reg or {}).get('kind') not in ('bg', 'background') else None
         if not aberta:
             coluna = 'fechada'
-        elif alerta and alerta.get('tipo') == 'permission_prompt':
+        elif pedido or alerta and alerta.get('tipo') == 'permission_prompt':
             coluna = 'atencao'
         elif status == 'busy':
             coluna = 'trabalhando'
@@ -518,6 +543,7 @@ class Painel:
             'tipo': (reg or {}).get('kind'),
             'jobId': (reg or {}).get('jobId'),  # so sessao --bg: id do attach/logs/stop
             'atencao': alerta,
+            'pedido': pedido,  # permissao que o mapa pode responder (hook PermissionRequest)
             'nova': coluna == 'suaVez' and t is not None and t.parada == 'end_turn'
                     and agora - t.mtime < RESPOSTA_NOVA,
             'primeiroPrompt': t.primeiro_prompt if t else None,

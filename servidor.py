@@ -21,6 +21,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from urllib.parse import quote
@@ -350,6 +351,30 @@ def criar_app(estado, porta, token, executar=iniciar_claude, home=None, fabrica_
         estado.invalidar()
         return web.json_response({'ok': True, 'saida': saida})
 
+    async def api_permissao(request):
+        """Resposta a um pedido de permissao de sessao do terminal/VS Code: grava <id>.decisao, que o
+        hook PermissionRequest daquela sessao esta esperando. So vale para pedido aberto agora."""
+        dados = await corpo_json(request)
+        pid, decisao = (dados or {}).get('id'), (dados or {}).get('decisao')
+        if not isinstance(pid, str) or not painel.ID_PEDIDO.match(pid) or decisao not in ('allow', 'deny'):
+            return erro(400, 'pedido ou decisao invalida')
+        estado.invalidar()
+        if not any((s.get('pedido') or {}).get('id') == pid for s in (await estado.obter())['sessoes']):
+            return erro(404, 'pedido nao esta mais aberto (respondido no terminal?)')
+        pasta = os.path.join(estado.painel.base, 'state', 'pedidos')
+
+        def gravar():
+            fd, tmp = tempfile.mkstemp(dir=pasta, suffix='.tmp')
+            with os.fdopen(fd, 'w') as arq:
+                json.dump({'decisao': decisao, 'ts': time.time()}, arq)
+            os.replace(tmp, os.path.join(pasta, pid + '.decisao'))
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, gravar)
+        except OSError as e:
+            return erro(500, str(e))
+        estado.invalidar()
+        return web.json_response({'ok': True})
+
     async def api_anexo(request):
         tipo = (request.headers.get('Content-Type') or '').split(';')[0].strip().lower()
         if tipo not in anexos.TIPOS:
@@ -591,6 +616,7 @@ def criar_app(estado, porta, token, executar=iniciar_claude, home=None, fabrica_
     app.router.add_post('/api/nova-sessao', api_nova_sessao)
     app.router.add_post('/api/assumir', api_assumir)
     app.router.add_post('/api/parar', api_parar)
+    app.router.add_post('/api/permissao', api_permissao)
     app.router.add_get('/ws/terminal', ws_terminal)
     app.router.add_get('/ws/confiar', ws_confiar)
     app.router.add_static('/static/', os.path.join(AQUI, 'static'), follow_symlinks=False)

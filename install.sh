@@ -3,6 +3,7 @@
 # hooks do Claude Code (uso do plano e alerta de "precisa de voce") no ~/.claude/settings.json.
 # Idempotente: pode rodar de novo (atualiza arquivos e reinicia o servico so se algo mudou).
 # Opcoes: --no-hooks (nao mexe no settings.json)
+#         --approvals (o mapa tambem responde permissoes de sessoes do terminal e do VS Code)
 set -euo pipefail
 
 PASTA="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -15,7 +16,14 @@ UNIT="$UNIT_DIR/mapa-agentes.service"
 DESKTOP="$APPS_DIR/mapa-agentes.desktop"
 ICONE="$ICON_DIR/mapa-agentes.svg"
 HOOKS=1
-case "${1:-}" in --no-hooks|--sem-hooks) HOOKS=0 ;; esac
+APROVACOES=()
+for arg in "$@"; do
+  case "$arg" in
+    --no-hooks|--sem-hooks) HOOKS=0 ;;
+    --approvals) APROVACOES=(--approvals) ;;
+    *) echo "ERRO: unknown option $arg (use --no-hooks, --approvals)" >&2; exit 1 ;;
+  esac
+done
 
 falta() { echo "ERRO: $1" >&2; exit 1; }
 command -v python3 >/dev/null || falta "python3 not found"
@@ -100,7 +108,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache 
 
 if [ "$HOOKS" = 1 ]; then
   echo "Claude Code hooks (~/.claude/settings.json, backed up first):"
-  python3 "$PASTA/configurar_claude.py" install
+  python3 "$PASTA/configurar_claude.py" install "${APROVACOES[@]}"
 fi
 
 systemctl --user daemon-reload

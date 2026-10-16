@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 
 from aiohttp import ClientSession, WSMsgType
@@ -153,7 +154,7 @@ class TestExtrairJob(unittest.TestCase):
 
 class TestPostsComuns(Base):
     async def test_post_sem_token_origem_errada_ou_host_errado(self):
-        for rota in ('/api/nova-sessao', '/api/assumir', '/api/parar', '/api/posicao'):
+        for rota in ('/api/nova-sessao', '/api/assumir', '/api/parar', '/api/posicao', '/api/permissao'):
             self.assertEqual((await self.post(rota, {}, **{'X-Token': None}))[0], 403, rota)
             self.assertEqual((await self.post(rota, {}, **{'X-Token': 'errado'}))[0], 403, rota)
             self.assertEqual((await self.post(rota, {}, Origin='https://evil.com'))[0], 403, rota)
@@ -240,6 +241,39 @@ class TestParar(Base):
         self.assertEqual((await self.post('/api/parar', {'id': SID_ABERTA}))[0], 404)  # interativa: nao e job
         self.assertEqual((await self.post('/api/parar', {'id': '-rf'}))[0], 400)
         self.assertEqual(len(self.chamadas), 1)
+
+
+class TestPermissao(Base):
+    PEDIDO = 'ab' * 8
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        base = os.path.join(self.home, '.claude')
+        self.pasta_pedidos = os.path.join(base, 'state', 'pedidos')
+        os.makedirs(self.pasta_pedidos)
+        self.estado.painel = types.SimpleNamespace(base=base)
+        self.estado.estado['sessoes'][0]['pedido'] = {'id': self.PEDIDO}
+
+    def decisao(self, pid=PEDIDO):
+        try:
+            with open(os.path.join(self.pasta_pedidos, pid + '.decisao')) as f:
+                return json.load(f)['decisao']
+        except FileNotFoundError:
+            return None
+
+    async def test_grava_a_decisao_que_o_hook_espera(self):
+        st, j = await self.post('/api/permissao', {'id': self.PEDIDO, 'decisao': 'deny'})
+        self.assertEqual((st, j), (200, {'ok': True}))
+        self.assertEqual(self.decisao(), 'deny')
+        self.assertEqual(self.chamadas, [])  # nada de claude: so o arquivo
+
+    async def test_recusa_decisao_ou_id_invalido_e_pedido_que_nao_esta_aberto(self):
+        self.assertEqual((await self.post('/api/permissao', {'id': self.PEDIDO, 'decisao': 'sempre'}))[0], 400)
+        self.assertEqual((await self.post('/api/permissao', {'id': '../../settings', 'decisao': 'allow'}))[0], 400)
+        self.assertEqual((await self.post('/api/permissao', {'decisao': 'allow'}))[0], 400)
+        st, j = await self.post('/api/permissao', {'id': 'cd' * 8, 'decisao': 'allow'})
+        self.assertEqual((st, j['erro']), (404, 'pedido nao esta mais aberto (respondido no terminal?)'))
+        self.assertEqual(os.listdir(self.pasta_pedidos), [])
 
 
 class TestNovaSessaoModelo(Base):

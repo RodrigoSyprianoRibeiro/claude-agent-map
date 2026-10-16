@@ -13,6 +13,7 @@ Running agents in five projects at once usually means five editor windows and a 
 - **Every project on one map:** sessions from the terminal, VS Code or the background (`claude --bg`), plus closed ones from the last 14 days.
 - **Needs-you first:** a session waiting for a permission turns red, bumps the counter at the top and sends a desktop notification.
 - **Built-in chat:** open any background session, send messages and images, switch model and effort, answer permission prompts with buttons. The real terminal is one click away.
+- **Approve from the map (optional):** answer permission prompts of sessions running in a terminal or in VS Code too, without leaving the map. See `--approvals` below.
 - **New session in one click** in the selected project. The tab takes the session's title as soon as it has one.
 - **Side by side:** several agents in columns.
 - **Plan usage** (5-hour and 7-day windows) always visible.
@@ -52,6 +53,14 @@ The installer:
    - `Notification` → `hooks/notificacao-sessao.py`, which flags sessions that need you. It is added next to any hooks you already have.
 
 Run `./install.sh --no-hooks` to leave `settings.json` alone. Run the installer again after pulling updates or changing the config.
+
+### Approvals for terminal and VS Code sessions (opt-in)
+
+```bash
+./install.sh --approvals
+```
+
+This also adds a `PermissionRequest` hook (`hooks/permissao-sessao.py`). When a terminal or VS Code session asks for permission, the details panel shows the tool and the command with **Allow** and **Deny** buttons. The prompt stays open in the terminal too, and whichever answer comes first wins. The map never writes to those sessions' terminals: the decision goes back through the hook. It is off by default because it lets the map approve commands in any session.
 
 ## Configuration (optional)
 
@@ -96,7 +105,7 @@ With no config, every folder in `~/dev` becomes a region on the map. To group se
 - **`+ session`** starts a background session in the selected project; **`▾`** opens options (prompt, name, model, effort).
 - **Keys:** `1` all, `2`–`9` workspaces, `0` fit, `/` search, `+` and `-` zoom, `Esc` close details, `Ctrl+Esc` switch between chat and terminal.
 - Drag nodes to rearrange them; positions are saved.
-- Sessions open in VS Code or in a regular terminal are **read-only** here. To chat from the map, use **Take over here** on a closed session or start one with `+ session`.
+- Sessions open in VS Code or in a regular terminal are **read-only** here (with `--approvals`, you can still answer their permission prompts). To chat from the map, use **Take over here** on a closed session or start one with `+ session`.
 - The UI follows your browser language (English or Portuguese). Force it with `?lang=en` or `?lang=pt`.
 
 ## Security
@@ -104,7 +113,8 @@ With no config, every folder in `~/dev` becomes a region on the map. To group se
 Claude Code transcripts contain commands, paths and sometimes secrets, so the server:
 
 - listens on `127.0.0.1` only and rejects requests with a foreign `Host` header (DNS rebinding protection);
-- requires a local `Origin` and a per-run token, known only to the page it serves, for every action that runs something (new session, terminal, attachments);
+- requires a local `Origin` and a per-run token, known only to the page it serves, for every action that runs something (new session, terminal, attachments, approvals);
+- only accepts an approval for a request that is open right now, by its random id: the page never sends a path or a command;
 - never takes a path from the page: a new session's folder comes from the server-side layout, and only folders inside your home are allowed.
 
 ## Uninstall
@@ -133,7 +143,7 @@ The code was written in Portuguese (identifiers and comments); the UI and docs a
 
 - Linux only (uses `/proc`, `systemd --user` and PTYs).
 - Reads Claude Code's internal formats (`.jsonl` transcripts, `~/.claude/sessions`), which may change between versions.
-- Built-in chat and terminal work with background sessions (`claude --bg`).
+- Built-in chat and terminal work with background sessions (`claude --bg`). Terminal and VS Code sessions only get permission answers (with `--approvals`).
 
 This is an independent project, not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.
 
