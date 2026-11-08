@@ -29,6 +29,8 @@ import threading
 import time
 from datetime import datetime
 
+from detalhe import resumo_ferramenta
+
 # Transcrito chega a 400 MB: na primeira leitura so o final interessa (titulo, ultimo prompt
 # e cwd se repetem centenas de vezes). Depois a leitura e incremental.
 LEITURA_ABERTA = 1_500_000
@@ -215,6 +217,7 @@ class Transcrito:
         self.fim_turno = None  # ultima resposta do assistente com end_turn
         self.prs = {}
         self.arquivos = collections.deque(maxlen=200)  # (caminho, peso, e_arquivo) dos ultimos tocados
+        self.ferramenta = None  # ultima ferramenta chamada no turno: {'id', 'nome', 'resumo', 'ts', 'fim'}
 
     def atualizar(self):
         try:
@@ -325,6 +328,11 @@ class Transcrito:
         msg = j.get('message')
         if not isinstance(msg, dict) or j.get('isSidechain'):
             return
+        if tipo == 'user' and self.ferramenta and isinstance(msg.get('content'), list):
+            for bloco in msg['content']:
+                if isinstance(bloco, dict) and bloco.get('type') == 'tool_result' \
+                        and bloco.get('tool_use_id') == self.ferramenta['id']:
+                    self.ferramenta['fim'] = instante or self.ferramenta['ts']
         if tipo == 'user' and not j.get('isMeta') and origem_humana(j):
             texto = texto_do_usuario(msg.get('content'))
             if texto:
@@ -332,6 +340,7 @@ class Transcrito:
                 self.ultimo_prompt = texto
                 if not self._cabeca:
                     self.inicio_turno = instante or self.inicio_turno
+                    self.ferramenta = None  # turno novo: a ferramenta do anterior nao diz nada
         elif tipo == 'assistant':
             if msg.get('stop_reason'):
                 self.parada = msg['stop_reason']
@@ -345,6 +354,14 @@ class Transcrito:
                 if bloco.get('type') != 'tool_use' or not isinstance(bloco.get('input'), dict):
                     continue
                 entrada = bloco['input']
+                nome = bloco.get('name') or ''
+                if not self._cabeca and bloco.get('id'):
+                    self.ferramenta = {
+                        'id': bloco['id'],
+                        # mcp__servidor__acao vira servidor:acao, como na linha do tempo do detalhe
+                        'nome': ':'.join(nome.split('__')[1:]) if nome.startswith('mcp__') else nome,
+                        'resumo': resumo_ferramenta(nome, entrada),
+                        'ts': instante, 'fim': None}
                 caminho = entrada.get('file_path') or entrada.get('notebook_path') or entrada.get('path')
                 if caminho:
                     peso = 3 if bloco.get('name') in ('Edit', 'Write', 'NotebookEdit') else 1
@@ -552,6 +569,9 @@ class Painel:
             'prs': list(t.prs.values())[-3:] if t else [],
             'custo': t.custo if t else None,
             'subagentesRodando': self._subagentes_rodando(t, agora) if aberta else 0,
+            # o que esta fazendo agora (so faz sentido trabalhando); fim None = ferramenta ainda rodando
+            'ferramenta': ({k: t.ferramenta[k] for k in ('nome', 'resumo', 'ts', 'fim')}
+                           if coluna == 'trabalhando' and t and t.ferramenta else None),
             'ultimaAtividade': ultima,
             'inicioSessao': t.inicio_sessao if t else None,
             'inicioTurno': t.inicio_turno if t else None,

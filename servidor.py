@@ -178,7 +178,7 @@ def nao_confiavel(mensagem):
 
 
 def criar_app(estado, porta, token, executar=iniciar_claude, home=None, fabrica_terminal=None, pasta_anexos=None, arquivo_uso=None,
-              fabrica_confianca=None):
+              fabrica_confianca=None, cache_claude=None):
     """executar(argv, pasta) -> saida; levanta RuntimeError se o comando falhar (injetavel nos testes)."""
     home = home or os.path.expanduser('~')
     terminais = set()
@@ -208,7 +208,8 @@ def criar_app(estado, porta, token, executar=iniciar_claude, home=None, fabrica_
         return web.json_response(await estado.obter(), headers={'Cache-Control': 'no-store'})
 
     async def api_uso(request):
-        dados = await asyncio.get_running_loop().run_in_executor(None, uso.ler, arquivo_uso or uso.ARQUIVO)
+        dados = await asyncio.get_running_loop().run_in_executor(
+            None, uso.ler_tudo, arquivo_uso or uso.ARQUIVO, cache_claude or uso.CACHE_CLAUDE)
         return web.json_response(uso.calcular(dados), headers={'Cache-Control': 'no-store'})
 
     async def api_sessao(request):

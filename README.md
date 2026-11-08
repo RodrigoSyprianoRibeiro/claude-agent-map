@@ -16,6 +16,7 @@ Running agents in five projects at once usually means five editor windows and a 
 - **Approve from the map (optional):** answer permission prompts of sessions running in a terminal or in VS Code too, without leaving the map. See `--approvals` below.
 - **New session in one click** in the selected project. The tab takes the session's title as soon as it has one.
 - **Side by side:** several agents in columns.
+- **3D view:** projects are planets and sessions are moons in tilted orbits. A working agent trails a comet tail and streams particles into its project; one that needs you lights a red beacon. The label shows the tool it is running right now. The flat 2D map is one click away (`3D` button or `V`), and it is used automatically when WebGL is not available.
 - **Plan usage** (5-hour and 7-day windows) always visible.
 - **Project from context:** a session started at the root of a workspace is placed on the subproject named in its title or first prompt (typos and aliases included).
 
@@ -103,7 +104,8 @@ With no config, every folder in `~/dev` becomes a region on the map. To group se
 
 - **Click** a session in the list: the map centers on it and opens the chat. **Click** a node: selects the project for `+ session`.
 - **`+ session`** starts a background session in the selected project; **`▾`** opens options (prompt, name, model, effort).
-- **Keys:** `1` all, `2`–`9` workspaces, `0` fit, `/` search, `+` and `-` zoom, `Esc` close details, `Ctrl+Esc` switch between chat and terminal.
+- **Keys:** `1` all, `2`–`9` workspaces, `0` fit (and reset the 3D rotation), `/` search, `+` and `-` zoom, `V` switch between 3D and 2D, `Esc` close details, `Ctrl+Esc` switch between chat and terminal.
+- **3D camera:** Shift+drag (or drag with the middle button) rotates and tilts the view.
 - Drag nodes to rearrange them; positions are saved.
 - Sessions open in VS Code or in a regular terminal are **read-only** here (with `--approvals`, you can still answer their permission prompts). To chat from the map, use **Take over here** on a closed session or start one with `+ session`.
 - The UI follows your browser language (English or Portuguese). Force it with `?lang=en` or `?lang=pt`.
@@ -149,4 +151,4 @@ This is an independent project, not affiliated with Anthropic. Claude and Claude
 
 ## License
 
-[MIT](LICENSE). The libraries in `static/vendor` (xterm.js, marked, DOMPurify) keep their own licenses, included in that folder.
+[MIT](LICENSE). The libraries in `static/vendor` (xterm.js, marked, DOMPurify, three.js) keep their own licenses, included in that folder.

@@ -133,6 +133,49 @@ class TestTranscrito(unittest.TestCase):
         self.assertEqual(t.fim_turno, base + 60)  # sidechain e tool_use nao contam
         self.assertLess(t.fim_turno, t.inicio_turno)  # turno em andamento
 
+    def test_ferramenta_atual_rodando_terminada_e_zerada_no_turno_novo(self):
+        def chamada(id_, nome, entrada, hora):
+            return linha(type='assistant', timestamp=hora, message={
+                'stop_reason': 'tool_use', 'content': [{'type': 'tool_use', 'id': id_, 'name': nome, 'input': entrada}]})
+
+        def resultado(id_, hora):
+            return linha(type='user', timestamp=hora, message={
+                'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': id_, 'content': 'ok'}]})
+
+        self.escrever(prompt('rodar os testes'))
+        self.escrever(chamada('a', 'Bash', {'command': 'npm test', 'description': 'Rodar testes'}, '2026-10-08T10:00:00Z'))
+        t = self.ler()
+        self.assertEqual((t.ferramenta['nome'], t.ferramenta['resumo'], t.ferramenta['fim']), ('Bash', 'Rodar testes', None))
+        self.escrever(resultado('outro', '2026-10-08T10:00:05Z'))  # resultado de outra chamada nao fecha esta
+        t.atualizar()
+        self.assertIsNone(t.ferramenta['fim'])
+        self.escrever(resultado('a', '2026-10-08T10:01:00Z'))
+        t.atualizar()
+        self.assertEqual(t.ferramenta['fim'], painel.epoch('2026-10-08T10:01:00Z'))
+        self.escrever(chamada('b', 'mcp__slack__slack_post_message', {'text': 'oi'}, '2026-10-08T10:02:00Z'))
+        t.atualizar()
+        self.assertEqual(t.ferramenta['nome'], 'slack:slack_post_message')
+        self.escrever(prompt('agora outra coisa'))
+        t.atualizar()
+        self.assertIsNone(t.ferramenta)
+
+    def test_ferramenta_da_cabeca_nao_vira_a_atual(self):
+        self.escrever(prompt('primeiro de todos') + ferramenta('Read', {'file_path': RAIZ + '/a/x.py'}))
+        self.escrever(linha(type='attachment', lixo='x' * 5000))
+        self.escrever(linha(type='custom-title', customTitle='No final'))
+        self.assertIsNone(self.ler(leitura=200).ferramenta)
+
+    def test_montar_so_expoe_ferramenta_trabalhando(self):
+        base = tempfile.mkdtemp()
+        os.makedirs(os.path.join(base, 'projects', 'x'))
+        self.caminho = os.path.join(base, 'projects', 'x', 's1.jsonl')
+        self.escrever(prompt('ler') + ferramenta('Skill', {'skill': 'pdf'}))
+        p = painel.Painel(base, 14)
+        p.caminhos['s1'] = self.caminho
+        s = p._montar('s1', {'cwd': RAIZ, 'status': 'busy'}, time.time())
+        self.assertEqual((s['ferramenta']['nome'], s['ferramenta']['resumo']), ('Skill', 'pdf'))
+        self.assertIsNone(p._montar('s1', {'cwd': RAIZ, 'status': 'idle'}, time.time())['ferramenta'])
+
     def test_campos_de_tempo_ausentes(self):
         self.escrever(prompt('sem timestamp'))
         t = self.ler()

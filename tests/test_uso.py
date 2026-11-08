@@ -47,6 +47,56 @@ class TestCalculo(unittest.TestCase):
         self.assertEqual((r['spend_limit']['used_usd'], r['spend_limit']['period']), (12, 'weekly'))
 
 
+def cache_claude(pasta, five_hour, semana=99, buscado_ms=AGORA * 1000, plano='Ultra'):
+    """~/.claude.json de teste, no formato que o Claude Code grava."""
+    caminho = os.path.join(pasta, 'claude.json')
+    with open(caminho, 'w') as f:
+        json.dump({'oauthAccount': {'planDisplayName': plano, 'emailAddress': 'x@y.z'},
+                   'cachedUsageUtilization': {'fetchedAtMs': buscado_ms, 'utilization': {
+                       'five_hour': five_hour,
+                       'seven_day': {'utilization': semana, 'resets_at': '1970-01-13T13:46:40+00:00'}}}}, f)
+    return caminho
+
+
+def status_line(pasta, atualizado, five=6, semana=12):
+    caminho = os.path.join(pasta, 'uso.json')
+    with open(caminho, 'w') as f:
+        json.dump({'five_hour': {'used_percentage': five, 'resets_at': AGORA + 900},
+                   'seven_day': {'used_percentage': semana, 'resets_at': AGORA + 9000}, 'atualizadoEm': atualizado}, f)
+    return caminho
+
+
+class TestCacheDoClaude(unittest.TestCase):
+    def setUp(self):
+        self.pasta = tempfile.mkdtemp()
+
+    def test_ultra_sem_janela_de_5h_e_cache_mais_novo_vence_o_statusline_parado(self):
+        arq = status_line(self.pasta, AGORA - 4 * 86400)  # statusLine parado ha 4 dias com 12%
+        dados = uso.ler_tudo(arq, cache_claude(self.pasta, None))
+        r = uso.calcular(dados, AGORA)
+        self.assertEqual((r['seven_day']['usado'], r['plano']), (99.0, 'Ultra'))
+        self.assertEqual(r['seven_day']['resetsEm'], 86400)
+        self.assertNotIn('five_hour', r)
+        self.assertNotIn('emailAddress', json.dumps(r))  # so o uso e o plano saem do ~/.claude.json
+
+    def test_statusline_mais_novo_vence_mas_ultra_continua_sem_5h(self):
+        arq = status_line(self.pasta, AGORA, semana=50)
+        r = uso.calcular(uso.ler_tudo(arq, cache_claude(self.pasta, None, buscado_ms=(AGORA - 600) * 1000)), AGORA)
+        self.assertEqual(r['seven_day']['usado'], 50.0)
+        self.assertNotIn('five_hour', r)
+
+    def test_plano_com_janela_de_5h_mostra_as_duas(self):
+        caminho = cache_claude(self.pasta, {'utilization': 30, 'resets_at': '1970-01-13T13:46:40Z'}, semana=40, plano='Max')
+        r = uso.calcular(uso.ler_tudo('/nao/existe.json', caminho), AGORA)
+        self.assertEqual((r['five_hour']['usado'], r['seven_day']['usado'], r['plano']), (30.0, 40.0, 'Max'))
+
+    def test_sem_cache_usa_so_o_statusline(self):
+        arq = status_line(self.pasta, AGORA)
+        r = uso.calcular(uso.ler_tudo(arq, '/nao/existe.json'), AGORA)
+        self.assertEqual((r['five_hour']['usado'], r['seven_day']['usado']), (6.0, 12.0))
+        self.assertNotIn('plano', r)
+
+
 class TestRota(unittest.IsolatedAsyncioTestCase):
     async def test_api_uso_exige_host_local_e_devolve_o_calculado(self):
         pasta = tempfile.mkdtemp()
@@ -54,7 +104,8 @@ class TestRota(unittest.IsolatedAsyncioTestCase):
         with open(arq, 'w') as f:
             json.dump({'five_hour': {'used_percentage': 3, 'resets_at': 4_000_000_000}, 'atualizadoEm': 4_000_000_000 - 60}, f)
         porta = unused_port()
-        srv = TestServer(servidor.criar_app(object(), porta, 't', arquivo_uso=arq), host='127.0.0.1', port=porta)
+        srv = TestServer(servidor.criar_app(object(), porta, 't', arquivo_uso=arq, cache_claude='/nao/existe.json'),
+                         host='127.0.0.1', port=porta)
         await srv.start_server()
         try:
             async with ClientSession() as c:

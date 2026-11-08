@@ -70,7 +70,7 @@ class TextosEstaticos(HTMLParser):
 
 # texto estatico que e igual nos dois idiomas (simbolos, nomes de modelo, niveis de esforco)
 SEM_TRADUCAO = {'●', '◐', '○', '0', '--:--:--', '▾', '▸', '+', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1',
-                'low', 'medium', 'high', 'xhigh', 'max', '‹', '›'}
+                'low', 'medium', 'high', 'xhigh', 'max', '‹', '›', '3D'}
 PLACEHOLDER = re.compile(r'\{\d+\}')
 
 

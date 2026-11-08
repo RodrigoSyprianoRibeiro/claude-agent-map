@@ -14,6 +14,7 @@ Um mapa vivo de todas as sessões do [Claude Code](https://claude.com/claude-cod
 - **Aprovar pelo mapa (opcional):** responde também os pedidos de permissão de sessões abertas no terminal ou no VS Code, sem sair do mapa. Veja `--approvals` abaixo.
 - **Nova sessão em um clique** no projeto selecionado; a aba ganha o título da sessão assim que ele existe.
 - **Vários agentes lado a lado**, em colunas.
+- **Visão 3D:** projetos são planetas e sessões são luas em órbitas inclinadas. O agente trabalhando deixa um rastro de cometa e manda partículas para o projeto; o que precisa de você acende um farol vermelho. O rótulo mostra a ferramenta que ele está usando agora. O mapa 2D está a um clique (botão `3D` ou tecla `V`) e entra sozinho quando não há WebGL.
 - **Uso do plano** (janelas de 5 h e de 7 dias) sempre à vista.
 - **Projeto pelo contexto:** sessão aberta na raiz de um workspace vai para o subprojeto citado no título ou no primeiro prompt (aceita erro de digitação e apelidos).
 
@@ -102,7 +103,8 @@ Sem configuração, cada pasta de `~/dev` vira uma região no mapa. Para agrupar
 - **Clique** numa sessão da lista: centraliza no mapa e abre a conversa. **Clique** num nó: seleciona o projeto para o `+ sessão`.
 - **`+ sessão`** cria uma sessão em segundo plano no projeto selecionado; **`▾`** abre opções (prompt, nome, modelo, esforço).
 - A interface segue o idioma do navegador (português ou inglês); force com `?lang=pt` ou `?lang=en`.
-- **Atalhos:** `1` tudo, `2` a `9` workspaces, `0` enquadrar, `/` buscar, `+` e `-` zoom, `Esc` fechar o detalhe, `Ctrl+Esc` alternar entre conversa e terminal.
+- **Atalhos:** `1` tudo, `2` a `9` workspaces, `0` enquadrar (e desfazer o giro do 3D), `/` buscar, `+` e `-` zoom, `V` alternar entre 3D e 2D, `Esc` fechar o detalhe, `Ctrl+Esc` alternar entre conversa e terminal.
+- **Câmera 3D:** Shift+arrastar (ou arrastar com o botão do meio) gira e inclina a visão.
 - Arraste os nós para reorganizar; a posição fica salva.
 - Sessões abertas no VS Code ou num terminal comum aparecem em **modo leitura** (com `--approvals`, dá para responder os pedidos de permissão delas). Para conversar pelo mapa, use **Assumir aqui** numa sessão fechada ou crie a sessão pelo `+ sessão`.
 
@@ -145,4 +147,4 @@ Projeto independente, sem vínculo com a Anthropic. Claude e Claude Code são ma
 
 ## Licença
 
-[MIT](LICENSE). As bibliotecas em `static/vendor` (xterm.js, marked, DOMPurify) mantêm as licenças delas, incluídas na mesma pasta.
+[MIT](LICENSE). As bibliotecas em `static/vendor` (xterm.js, marked, DOMPurify, three.js) mantêm as licenças delas, incluídas na mesma pasta.

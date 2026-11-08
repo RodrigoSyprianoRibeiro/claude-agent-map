@@ -26,6 +26,9 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fundo); color: var(--texto);
     font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #mapa3d { pointer-events: none; }  /* cena 3D por baixo; cliques e rotulos ficam no canvas 2D por cima */
+  #mapa3d[hidden], body.max-term #mapa3d, #modo-3d[hidden] { display: none; }
+  #modo-3d[aria-pressed="true"] { color: var(--trabalhando); border-color: rgba(255, 176, 32, 0.55); }
   .vidro { background: var(--painel); border: 1px solid var(--borda); backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px); border-radius: 10px; }
 
@@ -79,6 +82,8 @@
   .item .pt { width: 8px; height: 8px; border-radius: 50%; }
   .item .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item .pj { display: block; font-size: 11px; color: var(--suave); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .fe { display: block; font-size: 11px; color: rgba(255, 223, 158, 0.72); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .fe[hidden] { display: none; }
   .item .tp { font-size: 11px; color: var(--suave); font-variant-numeric: tabular-nums; white-space: nowrap; }
   #alca { position: fixed; top: 74px; left: 318px; z-index: 4; width: 22px; height: 40px; padding: 0; transition: left 0.25s ease; }
   #alca.recolhida { left: 10px; }
@@ -338,6 +343,7 @@
 </style>
 </head>
 <body>
+<canvas id="mapa3d" hidden></canvas>
 <canvas id="mapa" tabindex="0" aria-label="Mapa das sessões do Claude Code"></canvas>
 
 <div id="barra" class="vidro">
@@ -359,13 +365,14 @@
     <button class="bt" id="nova-sessao-mais" title="Nova sessão com nome, prompt, modelo e esforço" aria-label="Nova sessão com opções">▾</button>
   </span>
   <button class="bt ic-bt" id="nova-janela" title="Nova janela: abre este recorte em outra janela" aria-label="Nova janela"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M5 1.5h9.5V10"/></svg><span class="tx">Nova janela</span></button>
+  <button class="bt" id="modo-3d" title="Alternar entre mapa 2D e 3D (V)" aria-pressed="false">3D</button>
   <button class="bt ic-bt" id="enquadrar" title="Enquadrar tudo (0)" aria-label="Enquadrar"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4"/></svg><span class="tx">Enquadrar</span></button>
   <span id="relogio">--:--:--</span>
 </div>
 
 <aside id="lista" class="vidro" aria-label="Agora">
   <div id="uso" aria-label="Uso do plano">
-    <button id="uso-cab" aria-expanded="true"><span>Uso do plano</span><span id="uso-seta">▾</span></button>
+    <button id="uso-cab" aria-expanded="true"><span>Uso do plano<span id="uso-plano"></span></span><span id="uso-seta">▾</span></button>
     <div id="uso-corpo"></div>
   </div>
   <h2>AGORA</h2>
@@ -381,7 +388,7 @@
   <span><i style="background:var(--suavez)"></i>sua vez</span>
   <span><i style="background:var(--fechada)"></i>fechada</span>
   <span class="espaco"></span>
-  <span>roda: zoom · arrastar: mover · arrastar nó: reposicionar · duplo clique na região: zoom · 0: enquadrar</span>
+  <span>roda: zoom · arrastar: mover · shift+arrastar: girar (3D) · arrastar nó: reposicionar · duplo clique na região: zoom · 0: enquadrar</span>
 </div>
 <div id="dica" class="vidro"></div>
 <section id="doca" hidden aria-label="Terminais">
@@ -413,6 +420,7 @@
 <script src="/static/vendor/addon-fit.js"></script>
 <script src="/static/vendor/marked.min.js"></script>
 <script src="/static/vendor/purify.min.js"></script>
+<script src="/static/vendor/three.min.js"></script>
 <script>
 'use strict';
 const TOKEN = '__TOKEN__';
@@ -462,8 +470,9 @@ const EN = {
   'Recolher lista': 'Collapse list',
   'precisa de você': 'needs you',
   'fechada': 'closed',
-  'roda: zoom · arrastar: mover · arrastar nó: reposicionar · duplo clique na região: zoom · 0: enquadrar':
-    'wheel: zoom · drag: pan · drag node: move · double-click region: zoom · 0: fit',
+  'roda: zoom · arrastar: mover · shift+arrastar: girar (3D) · arrastar nó: reposicionar · duplo clique na região: zoom · 0: enquadrar':
+    'wheel: zoom · drag: pan · shift+drag: rotate (3D) · drag node: move · double-click region: zoom · 0: fit',
+  'Alternar entre mapa 2D e 3D (V)': 'Switch between 2D and 3D map (V)',
   'Terminais': 'Terminals',
   'Arraste para redimensionar': 'Drag to resize',
   'Maximizar a doca (todas as colunas)': 'Maximize the dock (all columns)',
@@ -757,7 +766,7 @@ let escalaMovimento = reduzMovimento.matches ? 0.15 : 1;
 reduzMovimento.addEventListener?.('change', e => { escalaMovimento = e.matches ? 0.15 : 1; });
 
 const canvas = document.getElementById('mapa');
-const ctx = canvas.getContext('2d', { alpha: false });
+const ctx = canvas.getContext('2d');  // transparente: no modo 3D so desenha rotulos por cima da cena
 let L = 0, A = 0, dpr = 1;
 
 // ---------- estado ----------
@@ -819,8 +828,10 @@ function tituloFoco() {
   return tr('Mapa') + ' · ' + nomeDaRegiao(foco.regiao) + (nome ? ' / ' + nome : '');
 }
 
-const cam = { x: 0, y: 0, k: 0.3 };
-const alvo = { x: 0, y: 0, k: 0.3 };
+// az/el so valem no 3D: giro em volta do centro e inclinacao da camera sobre o chao (radianos)
+const EL_PADRAO = 0.86, EL_MIN = 0.42, EL_MAX = 1.45;
+const cam = { x: 0, y: 0, k: 0.3, az: 0, el: EL_PADRAO };
+const alvo = { x: 0, y: 0, k: 0.3, az: 0, el: EL_PADRAO };
 let arrasto = null;
 let poligonos = 0;
 
@@ -882,6 +893,25 @@ function tempoDe(s, t) {
   }
 }
 
+// o que a sessao trabalhando esta fazendo agora: "$ Rodar testes", "✎ mapa.html", "◇ /pdf", "⇄ slack:post_message"
+const ICONE_FERRAMENTA = {
+  Bash: '$', Edit: '✎', Write: '✎', NotebookEdit: '✎', Read: '◎', Grep: '⌕', Glob: '⌕',
+  Agent: '◌', Task: '◌', Skill: '◇ /', WebFetch: '↗', WebSearch: '↗',
+};
+const FERRAMENTA_LONGA = 120;  // ferramenta ainda rodando ha mais que isso (s) mostra ha quanto tempo
+function ferramentaDe(s, t, max) {
+  const f = s.coluna === 'trabalhando' && s.ferramenta;
+  if (!f || !f.nome) return '';
+  const icone = ICONE_FERRAMENTA[f.nome];
+  let texto;
+  if (icone && f.resumo) texto = icone + (icone.endsWith('/') ? '' : ' ') + f.resumo;
+  else if (f.nome.includes(':')) texto = '⇄ ' + f.nome;  // MCP (servidor:acao)
+  else texto = f.nome + (f.resumo ? ' ' + f.resumo : '');
+  if (texto.length > max) texto = texto.slice(0, max - 1) + '…';
+  if (!f.fim && f.ts && t - f.ts >= FERRAMENTA_LONGA) texto += ' (' + fmtDur(t - f.ts) + ')';
+  return texto;
+}
+
 // ---------- fundo: estrelas e grade ----------
 const estrelas = [];
 (function gerarEstrelas() {
@@ -919,8 +949,22 @@ function desenharBrilho(cor, x, y, raio, alfa) {
 
 // ---------- camera ----------
 function escalaVisual() { return limitar(Math.pow(cam.k, 0.6), 0.28, 3.2); }
-function paraTela(wx, wy) { return [(wx - cam.x) * cam.k + L / 2, (wy - cam.y) * cam.k + A / 2]; }
-function paraMundo(sx, sy) { return [(sx - L / 2) / cam.k + cam.x, (sy - A / 2) / cam.k + cam.y]; }
+function paraTela(wx, wy) {
+  if (usar3D()) return paraTela3(wx, 0, wy);
+  return [(wx - cam.x) * cam.k + L / 2, (wy - cam.y) * cam.k + A / 2];
+}
+function paraMundo(sx, sy) {
+  if (usar3D()) return mundoNaTela(tres.camera, sx, sy);
+  return [(sx - L / 2) / cam.k + cam.x, (sy - A / 2) / cam.k + cam.y];
+}
+// alvo da camera a partir de um centro no mundo e de um deslocamento em pixels de tela (paineis, barra).
+// No 3D o deslocamento segue o giro da camera e o eixo vertical encurta com a inclinacao.
+function alvoDeslocado(cx, cy, dxPx, dyPx, k) {
+  if (!usar3D()) return [cx + dxPx / k, cy + dyPx / k];
+  const dx = dxPx / k, dy = dyPx / (k * Math.sin(alvo.el)), az = alvo.az;
+  // direita da tela no chao: (cos az, -sin az); baixo da tela no chao: (sin az, cos az)
+  return [cx + dx * Math.cos(az) + dy * Math.sin(az), cy - dx * Math.sin(az) + dy * Math.cos(az)];
+}
 
 function docaPx() { return document.body.classList.contains('doca-aberta') ? parseInt(getComputedStyle(document.documentElement).getPropertyValue('--doca-px')) || 0 : 0; }
 
@@ -933,8 +977,7 @@ function enquadrarNo(n) {
   for (const s of sessoes.values()) if (s.no === n.id) rmax = Math.max(rmax, raioOrbita(s, n) + 40);
   const ks = util / rmax;
   alvo.k = limitar(Math.pow(ks, 1 / 0.6), 0.1, 4);
-  alvo.x = n.x - (esq - dir) / 2 / alvo.k;
-  alvo.y = n.y - (60 / 2) / alvo.k;
+  [alvo.x, alvo.y] = alvoDeslocado(n.x, n.y, -(esq - dir) / 2, -60 / 2, alvo.k);
   seguindo = null;
 }
 
@@ -957,10 +1000,11 @@ function enquadrar(lista) {
   const esq = document.getElementById('lista').classList.contains('recolhida') ? 0 : 320;
   const dir = document.getElementById('detalhe').classList.contains('aberto') ? 380 : 0;
   const topo = 120, base = 60 + docaPx(), lado = 40;
-  const k = limitar(Math.min((L - esq - dir - 2 * lado) / larg, (A - topo - base) / alt), 0.05, 4);
+  // 3D: o chao inclinado encurta o eixo vertical, mas a metade perto da camera aparece maior (folga de 15%)
+  const encurta = usar3D() ? Math.sin(alvo.el) : 1, folga = usar3D() ? 0.85 : 1;
+  const k = limitar(folga * Math.min((L - esq - dir - 2 * lado) / larg, (A - topo - base) / (alt * encurta)), 0.05, 4);
   alvo.k = k;
-  alvo.x = (x0 + x1) / 2 - (esq - dir) / 2 / k;
-  alvo.y = (y0 + y1) / 2 - (topo - base) / 2 / k;
+  [alvo.x, alvo.y] = alvoDeslocado((x0 + x1) / 2, (y0 + y1) / 2, -(esq - dir) / 2, -(topo - base) / 2, k);
   seguindo = null;
 }
 
@@ -1267,6 +1311,7 @@ function posicaoSessao(s, n, ks, dt) {
   s.sx = n.sx + Math.cos(s.ang) * r;
   s.sy = n.sy + Math.sin(s.ang) * r;
   s.r_orb = r;
+  s.angTela = s.ang;
 }
 
 function desenharSessoes(t, dt, ks) {
@@ -1363,16 +1408,24 @@ function desenharSessoes(t, dt, ks) {
       ctx.setLineDash([]);
     }
 
-    // rotulos: abertas (se houver espaco) e hover/selecao
-    const destaque = s === hover || s.id === selecionada;
-    const recente = agoraS - (s.ultimaAtividade || 0) < 2 * 86400;
-    const mostrar = destaque || (s.casa && (
-      (s.aberta && (cam.k >= 0.42 || s.coluna === 'atencao' || s.coluna === 'trabalhando' || busca))
-      || (noFoco && (s.aberta || recente))));
-    if (mostrar && ease > 0.6) rotulos.push(s);
+    if (querRotulo(s, ease, agoraS)) rotulos.push(s);
   }
+  desenharRotulosSessoes(rotulos, ks, agoraS);
+}
 
-  // rotulos por cima de todos os pontos
+// rotulos: abertas (se houver espaco) e hover/selecao
+function querRotulo(s, ease, agoraS) {
+  const destaque = s === hover || s.id === selecionada;
+  const recente = agoraS - (s.ultimaAtividade || 0) < 2 * 86400;
+  const mostrar = destaque || (s.casa && (
+    (s.aberta && (cam.k >= 0.42 || s.coluna === 'atencao' || s.coluna === 'trabalhando' || busca))
+    || (noFoco && (s.aberta || recente))));
+  return mostrar && ease > 0.6;
+}
+
+// rotulos por cima de todos os pontos, nos dois modos: usa s.sx/s.sy/s.sr ja projetados e s.angTela
+// (direcao centro do no -> ponto na tela)
+function desenharRotulosSessoes(rotulos, ks, agoraS) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const fonte = limitar(10.5 + ks * 1.4, 10.5, 13);
@@ -1380,16 +1433,25 @@ function desenharSessoes(t, dt, ks) {
   const margemEsq = document.getElementById('lista').classList.contains('recolhida') ? 8 : 326;
   const margemDir = document.getElementById('detalhe').classList.contains('aberto') ? 376 : 8;
   for (const s of rotulos) {
-    if (agoraS - s.rotuloEm >= 1 || !s.rotulo) { s.rotulo = tituloCurto(s, 30) + '  ·  ' + tempoDe(s, agoraS); s.rotuloEm = agoraS; }
+    if (agoraS - s.rotuloEm >= 1 || !s.rotulo) {
+      s.rotulo = tituloCurto(s, 30) + '  ·  ' + tempoDe(s, agoraS);
+      s.rotuloFerramenta = ferramentaDe(s, agoraS, 38);  // segunda linha da pilula
+      s.rotuloEm = agoraS;
+    }
+    const fe = s.rotuloFerramenta;
+    const fonteFe = Math.round(fonte * 0.9 * 10) / 10;
     const n = nos.get(s.no);
     // para fora da orbita: segue a direcao centro do no -> ponto, assim nao cai em cima do nome do no
-    const cx = Math.cos(s.ang), cy = Math.sin(s.ang);
+    const cx = Math.cos(s.angTela), cy = Math.sin(s.angTela);
     const dist = s.sr + 9;
     const ancX = s.sx + cx * dist, ancY = s.sy + cy * dist;
     const dir = cx >= 0 ? 1 : -1;
+    let largFe = 0;
+    if (fe) { ctx.font = fonteFe + 'px system-ui, sans-serif'; largFe = ctx.measureText(fe).width; }
     ctx.font = (s.coluna === 'atencao' || s === hover ? '600 ' : '') + fonte + 'px system-ui, sans-serif';
-    const larg = ctx.measureText(s.rotulo).width;
-    const altP = fonte + 8;
+    const larg = Math.max(ctx.measureText(s.rotulo).width, largFe);
+    const altLinha = fonte + 8;
+    const altP = altLinha + (fe ? fonteFe + 3 : 0);
     // a pilula fica dentro da area visivel (fora da lista, do detalhe, da barra e da legenda)
     const x0 = limitar(dir > 0 ? ancX : ancX - larg - 14, margemEsq, Math.max(margemEsq, L - margemDir - larg - 14));
     const y0 = limitar(ancY - altP / 2 + cy * altP * 0.5, 68, A - 52 - docaPx() - altP);
@@ -1401,14 +1463,692 @@ function desenharSessoes(t, dt, ks) {
     ctx.strokeStyle = rgba(s.alvoCor, 0.55);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x0, y0, larg + 14, altP, altP / 2); else ctx.rect(x0, y0, larg + 14, altP);
+    if (ctx.roundRect) ctx.roundRect(x0, y0, larg + 14, altP, altLinha / 2); else ctx.rect(x0, y0, larg + 14, altP);
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = s.coluna === 'atencao' ? '#ffc2c8' : s.coluna === 'trabalhando' ? '#ffdf9e' : s.coluna === 'suaVez' ? '#c2f5da' : '#b4bfd1';
     ctx.textAlign = 'left';
-    ctx.fillText(s.rotulo, x0 + 7, y0 + altP / 2 + 0.5);
+    ctx.fillText(s.rotulo, x0 + 7, y0 + altLinha / 2 + 0.5);
+    if (fe) {
+      ctx.font = fonteFe + 'px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255, 223, 158, 0.72)';
+      ctx.fillText(fe, x0 + 7, y0 + altLinha - 2 + fonteFe / 2);
+    }
     ctx.globalAlpha = 1;
   }
 }
+
+// ---------- cena 3D (three.js) ----------
+// O mundo 2D (x, y) vira o chao (x, 0, z = y). Projetos sao planetas flutuando sobre o chao, sessoes sao luas
+// em orbitas inclinadas. Quem trabalha liga um feixe ao planeta com particulas correndo; quem precisa de voce
+// acende um farol. Rotulos, cliques e arrastos continuam no canvas 2D por cima: paraTela/paraMundo passam pela
+// camera 3D, e s.sx/s.sy/n.sx/n.sy sao as projecoes. Sem WebGL (ou no modo 2D) o mapa antigo segue igual.
+const T3 = window.THREE;
+const FOV = 38;
+const canvas3d = document.getElementById('mapa3d');
+let preferir3D = true;
+try { preferir3D = localStorage.getItem('mapa.modo') !== '2d'; } catch (_) { /* opcional */ }
+let tres = null;
+
+function usar3D() { return preferir3D && tres !== null && !document.body.classList.contains('max-term'); }
+
+function canvasTextura(larg, alt, pintar) {
+  const c = document.createElement('canvas');
+  c.width = larg; c.height = alt;
+  pintar(c.getContext('2d'), larg, alt);
+  return new T3.CanvasTexture(c);
+}
+function texturaRadial(paradas) {
+  return canvasTextura(128, 128, (g) => {
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    for (const [p, a] of paradas) grad.addColorStop(p, 'rgba(255,255,255,' + a + ')');
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  });
+}
+function texturaAnel(tracejado) {
+  return canvasTextura(128, 128, (g) => {
+    g.strokeStyle = '#fff'; g.lineWidth = 5;
+    if (tracejado) g.setLineDash([11, 9]);
+    g.beginPath(); g.arc(64, 64, 57, 0, 6.2832); g.stroke();
+  });
+}
+// faixas de planeta gasoso em tons de cinza (a cor vem do material), uma por semente
+function texturaPlaneta(semente) {
+  let x = (semente >>> 0) || 1;
+  const rnd = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const ondas = Array.from({ length: 4 }, () => [1 + rnd() * 9, rnd() * 6.28, 0.05 + 0.12 * rnd()]);
+  const turb = 2 + rnd() * 5;
+  return canvasTextura(256, 128, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let yy = 0; yy < h; yy++) {
+      for (let xx = 0; xx < w; xx++) {
+        const yt = yy + turb * Math.sin(xx * 0.049 + yy * 0.11 + ondas[0][1]);
+        let v = 0.7;
+        for (const [f, p, a] of ondas) v += a * Math.sin(yt / h * Math.PI * f + p);
+        v += 0.035 * Math.sin(xx * 0.31 + yy * 0.7) * Math.sin(xx * 0.07);
+        const i = (yy * w + xx) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = limitar(v, 0.3, 1) * 255;
+        img.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+
+const corT = (c, alvoCor) => alvoCor.setRGB(c[0] / 255, c[1] / 255, c[2] / 255);
+
+function iniciar3D() {
+  if (!T3) return null;
+  let renderer;
+  try {
+    renderer = new T3.WebGLRenderer({ canvas: canvas3d, antialias: true, powerPreference: 'high-performance' });
+  } catch (_) { return null; }
+  // cores como no 2D: sem conversao de espaco de cor
+  T3.ColorManagement.enabled = false;
+  renderer.outputColorSpace = T3.LinearSRGBColorSpace;
+  renderer.setClearColor(0x05080f, 1);
+  const cena = new T3.Scene();
+  cena.fog = new T3.Fog(0x05080f, 1, 2);
+  const camera = new T3.PerspectiveCamera(FOV, 1, 1, 10);
+  cena.add(new T3.AmbientLight(0x8a9cc8, 0.9));
+  const sol = new T3.DirectionalLight(0xfff4e6, 2.2); sol.position.set(-0.55, 1, 0.5); cena.add(sol);
+  const contra = new T3.DirectionalLight(0x5a7cff, 0.9); contra.position.set(0.8, 0.2, -1); cena.add(contra);
+
+  const tex = {
+    brilho: texturaRadial([[0, 0.95], [0.2, 0.42], [0.55, 0.1], [1, 0]]),
+    disco: texturaRadial([[0, 1], [0.7, 0.55], [0.93, 0.25], [1, 0]]),
+    anel: texturaAnel(false),
+    tracejado: texturaAnel(true),
+    feixe: canvasTextura(4, 128, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, 'rgba(255,255,255,0)'); grad.addColorStop(1, '#fff');
+      g.fillStyle = grad; g.fillRect(0, 0, w, h);
+    }),
+    planetas: Array.from({ length: 8 }, (_, i) => texturaPlaneta(9301 + i * 7919)),
+  };
+  const circulo = new T3.BufferGeometry().setFromPoints(
+    Array.from({ length: 96 }, (_, i) => new T3.Vector3(Math.cos(i / 96 * 6.2832), 0, Math.sin(i / 96 * 6.2832))));
+  const anelRegiao = new T3.BufferGeometry().setFromPoints(
+    Array.from({ length: 180 }, (_, i) => new T3.Vector3(Math.cos(i / 180 * 6.2832), 0, Math.sin(i / 180 * 6.2832))));
+  const geo = {
+    planeta: new T3.SphereGeometry(1, 48, 32),
+    lua: new T3.SphereGeometry(1, 20, 14),
+    satelite: new T3.SphereGeometry(1, 8, 6),
+    arco: new T3.TorusGeometry(1, 0.03, 6, 40, 1.0),
+    base: new T3.RingGeometry(0.9, 1, 64).rotateX(-Math.PI / 2),
+    chao: new T3.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+    disco: new T3.CircleGeometry(1, 64).rotateX(-Math.PI / 2),
+    farol: new T3.CylinderGeometry(1, 1, 1, 16, 1, true).translate(0, 0.5, 0),
+    coluna: new T3.BufferGeometry().setFromPoints([new T3.Vector3(0, 0, 0), new T3.Vector3(0, 1, 0)]),
+    circulo,
+    anelRegiao,
+  };
+
+  // grade do chao em coordenadas do mundo, apagando com a distancia do centro
+  const grade = new T3.Mesh(geo.chao, new T3.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uPasso: { value: 160 }, uCentro: { value: new T3.Vector2() }, uRaio: { value: 1000 }, uAlfa: { value: 0.06 } },
+    vertexShader: 'varying vec2 vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: `uniform float uPasso; uniform vec2 uCentro; uniform float uRaio; uniform float uAlfa; varying vec2 vP;
+      void main() {
+        vec2 c = vP / uPasso;
+        vec2 g = abs(fract(c - 0.5) - 0.5) / fwidth(c);
+        float linha = 1.0 - min(min(g.x, g.y), 1.0);
+        float f = 1.0 - smoothstep(uRaio * 0.25, uRaio, distance(vP, uCentro));
+        gl_FragColor = vec4(0.43, 0.59, 0.86, linha * uAlfa * f);
+      }`,
+  }));
+  grade.renderOrder = -2;
+  cena.add(grade);
+
+  // estrelas abaixo do chao: profundidade de verdade ao girar e um pouco de paralaxe ao mover
+  const N = 1400;
+  const pos = new Float32Array(N * 3), brilhoE = new Float32Array(N), fase = new Float32Array(N), tam = new Float32Array(N);
+  let sx = 4242;
+  const rnd = () => (sx = (Math.imul(sx, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < N; i++) {
+    pos[i * 3] = rnd(); pos[i * 3 + 1] = rnd(); pos[i * 3 + 2] = rnd();
+    brilhoE[i] = 0.25 + 0.6 * rnd(); fase[i] = rnd() * 6.28; tam[i] = rnd() < 0.85 ? 1.2 + rnd() : 2.2 + rnd() * 1.6;
+  }
+  const geoEstrelas = new T3.BufferGeometry();
+  geoEstrelas.setAttribute('position', new T3.BufferAttribute(pos, 3));
+  geoEstrelas.setAttribute('aBrilho', new T3.BufferAttribute(brilhoE, 1));
+  geoEstrelas.setAttribute('aFase', new T3.BufferAttribute(fase, 1));
+  geoEstrelas.setAttribute('aTam', new T3.BufferAttribute(tam, 1));
+  const estrelas3 = new T3.Points(geoEstrelas, new T3.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T3.AdditiveBlending,
+    uniforms: { uCentro: { value: new T3.Vector3() }, uTam: { value: 1000 }, uPx: { value: 1 }, uTempo: { value: 0 }, uCintila: { value: 1 } },
+    vertexShader: `uniform vec3 uCentro; uniform float uTam; uniform float uPx; uniform float uTempo; uniform float uCintila;
+      attribute float aBrilho; attribute float aFase; attribute float aTam; varying float vB;
+      void main() {
+        vec2 xz = mod(position.xz * uTam - uCentro.xz * 0.35, uTam) - uTam * 0.5 + uCentro.xz;
+        float y = -uTam * (0.03 + position.y * 0.25);
+        gl_Position = projectionMatrix * viewMatrix * vec4(xz.x, y, xz.y, 1.0);
+        gl_PointSize = aTam * uPx;
+        vB = aBrilho * (1.0 - uCintila * 0.25 + uCintila * 0.25 * sin(uTempo * 1.3 + aFase));
+      }`,
+    fragmentShader: `varying float vB;
+      void main() { float d = length(gl_PointCoord - 0.5); gl_FragColor = vec4(0.75, 0.84, 1.0, smoothstep(0.5, 0.1, d) * vB); }`,
+  }));
+  estrelas3.frustumCulled = false;
+  estrelas3.renderOrder = -3;
+  cena.add(estrelas3);
+
+  canvas3d.addEventListener('webglcontextlost', e => { e.preventDefault(); tres = null; canvas3d.hidden = true; });
+  return {
+    renderer, cena, camera, camAlvo: camera.clone(), tex, geo, grade, estrelas: estrelas3,
+    regioes: new Map(), nos: new Map(), sessoes: new Map(),
+    ray: new T3.Raycaster(), plano: new T3.Plane(new T3.Vector3(0, 1, 0), 0),
+    v: new T3.Vector3(), v2: new T3.Vector3(), ndc: new T3.Vector2(), D: 1,
+  };
+}
+
+// camera olhando para (e.x, 0, e.y): na distancia D, um pixel no centro vale 1/e.k unidades (o zoom do 2D)
+function configurarCamera(c, e) {
+  const D = A / (2 * Math.tan(FOV * Math.PI / 360) * e.k);
+  const ce = Math.cos(e.el);
+  c.fov = FOV; c.aspect = L / Math.max(1, A);
+  c.near = D * 0.02; c.far = D * 30;
+  c.position.set(e.x + D * Math.sin(e.az) * ce, D * Math.sin(e.el), e.y + D * Math.cos(e.az) * ce);
+  c.up.set(0, 1, 0);
+  c.lookAt(e.x, 0, e.y);
+  c.updateProjectionMatrix();
+  c.updateMatrixWorld();
+  return D;
+}
+function atualizarCamera3D() { tres.D = configurarCamera(tres.camera, cam); }
+
+// [x, y, z da NDC] na tela; z > 1 = atras da camera
+function paraTela3(x, y, z) {
+  const v = tres.v.set(x, y, z).project(tres.camera);
+  return [(v.x + 1) / 2 * L, (1 - v.y) / 2 * A, v.z];
+}
+// ponto do chao sob o pixel; acima do horizonte, o ponto mais longe na direcao do raio
+function mundoNaTela(camera, sx, sy) {
+  tres.ndc.set(sx / L * 2 - 1, 1 - sy / A * 2);
+  tres.ray.setFromCamera(tres.ndc, camera);
+  const p = tres.ray.ray.intersectPlane(tres.plano, tres.v2);
+  if (p) return [p.x, p.z];
+  const d = tres.ray.ray.direction;
+  const D = camera.far * 0.5;
+  return [camera.position.x + d.x * D, camera.position.z + d.z * D];
+}
+// pixels por unidade do mundo na profundidade do ponto
+function pxPorUnidade(x, y, z) {
+  const prof = -tres.v.set(x, y, z).applyMatrix4(tres.camera.matrixWorldInverse).z;
+  return A / (2 * Math.tan(FOV * Math.PI / 360) * Math.max(prof, 1e-6));
+}
+
+function spriteAditivo(textura) {
+  const m = new T3.SpriteMaterial({ map: textura, transparent: true, depthWrite: false, blending: T3.AdditiveBlending });
+  return new T3.Sprite(m);
+}
+function descartar(obj) {
+  obj.traverse(o => {
+    if (o.material) o.material.dispose();
+    if (o.userData.geoPropria) o.geometry.dispose();
+  });
+  obj.removeFromParent();
+}
+function sincronizar(mapa, vistos) {
+  for (const [id, o] of mapa) if (!vistos.has(id)) { descartar(o.grupo); mapa.delete(id); }
+}
+
+// ---- regioes: disco luminoso no chao e contorno tracejado ----
+function regiao3D(r) {
+  let o = tres.regioes.get(r.id);
+  if (o) return o;
+  const grupo = new T3.Group();
+  const disco = new T3.Mesh(tres.geo.disco, new T3.MeshBasicMaterial({
+    map: tres.tex.disco, transparent: true, depthWrite: false, blending: T3.AdditiveBlending, opacity: 0.06 }));
+  disco.renderOrder = -1;
+  const anel = new T3.LineLoop(tres.geo.anelRegiao, new T3.LineDashedMaterial({
+    transparent: true, depthWrite: false, opacity: 0.35, dashSize: 0.012, gapSize: 0.035 }));
+  anel.computeLineDistances();
+  grupo.add(disco, anel);
+  tres.cena.add(grupo);
+  o = { grupo, disco, anel };
+  tres.regioes.set(r.id, o);
+  return o;
+}
+function desenharRegioes3D() {
+  const vistos = new Set();
+  for (const r of regioes) {
+    if (!r.contorno) continue;
+    vistos.add(r.id);
+    const o = regiao3D(r);
+    const cor = corDaRegiao(r.id);
+    o.grupo.position.set(r.x, 0, r.y);
+    o.grupo.scale.setScalar(r.raio);
+    corT(cor, o.disco.material.color);
+    corT(cor, o.anel.material.color);
+  }
+  sincronizar(tres.regioes, vistos);
+}
+function desenharNomesRegioes3D() {
+  // o nome fica na borda de tras da regiao (a mais alta na tela), seguindo o giro da camera
+  const fx = -Math.sin(cam.az), fz = -Math.cos(cam.az);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  for (const r of regioes) {
+    if (!r.contorno) continue;
+    const [sx, sy, z] = paraTela3(r.x + fx * r.raio, 0, r.y + fz * r.raio);
+    if (z > 1 || sx < -300 || sx > L + 300 || sy < -60 || sy > A + 60) continue;
+    const fonte = limitar(15 + Math.log2(Math.max(cam.k, 0.1) * 4) * 3, 12, 30);
+    const nome = r.nome.toUpperCase();
+    ctx.fillStyle = rgba(corDaRegiao(r.id), 0.62);
+    ctx.font = '600 ' + fonte + 'px system-ui, sans-serif';
+    textoEspacado(nome, sx, sy - 10, 9);
+    // as etiquetas dos nos desviam do nome da regiao
+    const larg = ctx.measureText(nome).width + 9 * nome.length;
+    ocupados.push([sx - larg / 2, sy - 10 - fonte, sx + larg / 2, sy - 6]);
+  }
+}
+
+// ---- nos: planeta com atmosfera na cor do estado, anel vivo, base holografica no chao ----
+const materialAtmosfera = () => new T3.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: T3.AdditiveBlending, side: T3.BackSide,
+  uniforms: { uCor: { value: new T3.Color() }, uForca: { value: 1 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV;
+    void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform vec3 uCor; uniform float uForca; varying vec3 vN; varying vec3 vV;
+    void main() { float f = pow(clamp(0.6 + dot(vN, vV), 0.0, 1.0), 2.4); gl_FragColor = vec4(uCor, f * uForca); }`,
+});
+function no3D(n) {
+  let o = tres.nos.get(n.id);
+  if (o) return o;
+  const h = hash(n.id);
+  const grupo = new T3.Group();
+  const corpo = new T3.Group();  // tudo que flutua com o planeta
+  const planeta = new T3.Mesh(tres.geo.planeta, new T3.MeshStandardMaterial({
+    map: tres.tex.planetas[h % 8], roughness: 0.78, metalness: 0.05, transparent: true }));
+  planeta.rotation.z = 0.25 + (h % 30) / 100;  // eixo inclinado
+  const atmosfera = new T3.Mesh(tres.geo.planeta, materialAtmosfera());
+  atmosfera.scale.setScalar(1.22);
+  const brilho = spriteAditivo(tres.tex.brilho);
+  const arcos = new T3.Group();
+  const matArco = new T3.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: T3.AdditiveBlending });
+  for (let i = 0; i < 3; i++) {
+    const a = new T3.Mesh(tres.geo.arco, matArco);
+    a.rotation.z = i * 2.0944;
+    arcos.add(a);
+  }
+  arcos.rotation.x = -Math.PI / 2 + 0.38;  // anel quase deitado, como o de Saturno
+  const selecao = spriteAditivo(tres.tex.tracejado);
+  corpo.add(planeta, atmosfera, arcos, brilho, selecao);
+  const base = new T3.Mesh(tres.geo.base, new T3.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: T3.AdditiveBlending }));
+  const sombra = new T3.Mesh(tres.geo.disco, new T3.MeshBasicMaterial({
+    map: tres.tex.brilho, transparent: true, depthWrite: false, blending: T3.AdditiveBlending }));
+  const coluna = new T3.Line(tres.geo.coluna, new T3.LineBasicMaterial({ transparent: true, depthWrite: false, opacity: 0.25 }));
+  grupo.add(corpo, base, sombra, coluna);
+  tres.cena.add(grupo);
+  o = { grupo, corpo, planeta, atmosfera, brilho, arcos, matArco, selecao, base, sombra, coluna, fase: (h % 628) / 100, giro: 0 };
+  tres.nos.set(n.id, o);
+  return o;
+}
+const corTmp = [0, 0, 0];
+function desenharNos3D(t, dt, ks) {
+  ocupados.length = 0;
+  etiquetasNo.length = 0;
+  const u = 1 / cam.k;
+  const vistos = new Set();
+  for (const n of nos.values()) {
+    vistos.add(n.id);
+    const o = no3D(n);
+    const rw = raioNo(n) * ks * u;
+    const h = rw * 1.9 + (escalaMovimento < 1 ? 0 : Math.sin(t * 0.7 + o.fase) * rw * 0.07);
+    n.wh = h; n.rw = rw;
+    const [sx, sy, z] = paraTela3(n.x, h, n.y);
+    n.sx = sx; n.sy = sy;
+    n.sr = rw * pxPorUnidade(n.x, h, n.y);
+    n.fora = z > 1 || sx < -300 || sx > L + 300 || sy < -300 || sy > A + 300;
+    o.grupo.visible = z <= 1;
+    const cont = { atencao: 0, trabalhando: 0, suaVez: 0 };
+    for (const s of sessoes.values()) if (s.no === n.id && cont[s.coluna] != null) cont[s.coluna]++;
+    n.cont = cont;
+    const cor = corDaRegiao(n.regiao);
+    const dim = n.casa ? 1 : 0.22;
+
+    let halo = null, intens = 0;
+    if (cont.atencao) { halo = COR.atencao; intens = 0.85 + (escalaMovimento < 1 ? 0.2 : 0.45 * Math.sin(t * 5)); }
+    else if (cont.trabalhando) { halo = COR.trabalhando; intens = 0.7 + (escalaMovimento < 1 ? 0 : 0.2 * Math.sin(t * 2.4)); }
+    else if (cont.suaVez) { halo = COR.suaVez; intens = 0.45; }
+
+    o.grupo.position.set(n.x, 0, n.y);
+    o.corpo.position.y = h;
+    o.corpo.scale.setScalar(rw);
+    // planeta: a cor da regiao nas faixas; gira mais rapido quando tem agente trabalhando
+    o.giro += dt * escalaMovimento * (cont.trabalhando ? 0.5 : 0.12);
+    o.planeta.rotation.y = o.giro;
+    for (let i = 0; i < 3; i++) corTmp[i] = cor[i] * 0.85 + 30;
+    corT(corTmp, o.planeta.material.color);
+    for (let i = 0; i < 3; i++) corTmp[i] = cor[i] * 0.12;
+    corT(corTmp, o.planeta.material.emissive);
+    o.planeta.material.opacity = dim;
+    corT(halo || cor, o.atmosfera.material.uniforms.uCor.value);
+    o.atmosfera.material.uniforms.uForca.value = (halo ? intens : 0.4) * dim;
+    corT(halo || cor, o.brilho.material.color);
+    o.brilho.material.opacity = (halo ? intens * 0.5 : 0.18) * dim;
+    o.brilho.scale.setScalar(halo ? 5.5 : 4);
+    // anel vivo: tres arcos girando na cor do estado mais urgente
+    o.arcos.visible = !!n.abertas;
+    if (n.abertas) {
+      corT(halo || COR.suaVez, o.matArco.color);
+      o.matArco.opacity = 0.9 * dim;
+      o.arcos.scale.setScalar(1.55);
+      o.arcos.rotation.z += dt * 0.9 * escalaMovimento;
+    }
+    const marcado = n.id === noSel || hoverNo === n;
+    o.selecao.visible = marcado;
+    if (marcado) {
+      o.selecao.scale.setScalar(n.id === noSel ? 3.4 : 3.0);
+      o.selecao.material.opacity = n.id === noSel ? 0.9 : 0.6;
+      o.selecao.material.rotation += dt * 0.4;
+    }
+    // base no chao e a coluna que liga ao planeta: da a altura de cada um
+    corT(halo || cor, o.base.material.color);
+    o.base.material.opacity = (halo ? 0.3 : 0.2) * dim;
+    o.base.scale.setScalar(rw * 1.35);
+    corT(halo || cor, o.sombra.material.color);
+    o.sombra.material.opacity = (halo ? 0.35 : 0.14) * dim;
+    o.sombra.scale.setScalar(rw * 2.6);
+    corT(cor, o.coluna.material.color);
+    o.coluna.material.opacity = 0.22 * dim;
+    o.coluna.scale.set(1, Math.max(h - rw, 0.001), 1);
+
+    // o corpo do no ocupa espaco: etiquetas de outros nos nao podem cobri-lo
+    if (!n.fora) {
+      const rc = n.sr + 3;
+      ocupados.push([sx - rc, sy - rc, sx + rc, sy + rc]);
+      // a etiqueta desce alem do anel vivo (que se abre abaixo do planeta na tela)
+      etiquetasNo.push({ n, dim, rn: n.sr * (n.abertas ? 1.55 : 1.15), prio: n.id === noFoco || hoverNo === n ? -1
+        : cont.atencao ? 0 : cont.trabalhando ? 1 : cont.suaVez ? 2 : 3 });
+    }
+  }
+  sincronizar(tres.nos, vistos);
+}
+
+// ---- sessoes: luas ----
+const materialParticulas = () => new T3.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: T3.AdditiveBlending,
+  uniforms: { uCor: { value: new T3.Color() }, uEscala: { value: 1 } },
+  vertexShader: `uniform float uEscala; attribute float aTam; attribute float aAlfa; varying float vA;
+    void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = aTam * uEscala / -mv.z; vA = aAlfa; }`,
+  fragmentShader: `uniform vec3 uCor; varying float vA;
+    void main() { float d = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uCor, smoothstep(0.5, 0.05, d) * vA); }`,
+});
+const N_RASTRO = 14, N_PULSOS = 4;
+function sessao3D(s) {
+  let o = tres.sessoes.get(s.id);
+  if (o) return o;
+  const grupo = new T3.Group();
+  const lua = new T3.Mesh(tres.geo.lua, new T3.MeshStandardMaterial({ roughness: 0.35, metalness: 0.1, transparent: true }));
+  const halo = spriteAditivo(tres.tex.brilho);
+  grupo.add(lua, halo);
+  tres.cena.add(grupo);
+  // plano da orbita: inclinacao e direcao estaveis por sessao
+  const incl = ((s.h >>> 5) % 1000) / 1000 * 0.62 - 0.31;
+  const nodo = ((s.h >>> 13) % 6283) / 1000;
+  const eu = new T3.Vector3(Math.cos(nodo), 0, Math.sin(nodo));
+  const ew = new T3.Vector3(-Math.sin(nodo) * Math.cos(incl), Math.sin(incl), Math.cos(nodo) * Math.cos(incl));
+  const normal = new T3.Vector3().crossVectors(ew, eu);
+  const q = new T3.Quaternion().setFromRotationMatrix(new T3.Matrix4().makeBasis(eu, normal, ew));
+  o = { grupo, lua, halo, eu, ew, q, pos: new T3.Vector3() };
+  tres.sessoes.set(s.id, o);
+  return o;
+}
+// pecas criadas so quando a sessao precisa delas (fechadas ficam so com lua e halo)
+function orbita3D(o) {
+  if (!o.orbita) {
+    o.orbita = new T3.LineLoop(tres.geo.circulo, new T3.LineBasicMaterial({ transparent: true, depthWrite: false }));
+    o.orbita.quaternion.copy(o.q);
+    o.grupo.add(o.orbita);
+  }
+  return o.orbita;
+}
+function trabalho3D(o) {
+  if (!o.feixe) {
+    const g = new T3.BufferGeometry();
+    g.setAttribute('position', new T3.BufferAttribute(new Float32Array(6), 3));
+    g.setAttribute('color', new T3.BufferAttribute(new Float32Array(8), 4));
+    o.feixe = new T3.Line(g, new T3.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: T3.AdditiveBlending }));
+    o.feixe.userData.geoPropria = true;
+    o.feixe.frustumCulled = false;
+    const n = N_RASTRO + N_PULSOS;
+    const gp = new T3.BufferGeometry();
+    gp.setAttribute('position', new T3.BufferAttribute(new Float32Array(n * 3), 3));
+    gp.setAttribute('aTam', new T3.BufferAttribute(new Float32Array(n), 1));
+    gp.setAttribute('aAlfa', new T3.BufferAttribute(new Float32Array(n), 1));
+    o.particulas = new T3.Points(gp, materialParticulas());
+    o.particulas.userData.geoPropria = true;
+    o.particulas.frustumCulled = false;
+    o.grupo.add(o.feixe, o.particulas);
+  }
+  return o;
+}
+function farol3D(o) {
+  if (!o.farol) {
+    o.farol = new T3.Mesh(tres.geo.farol, new T3.MeshBasicMaterial({
+      alphaMap: tres.tex.feixe, transparent: true, depthWrite: false, blending: T3.AdditiveBlending, side: T3.DoubleSide }));
+    o.grupo.add(o.farol);
+  }
+  return o.farol;
+}
+function anel3D(o, nome, tracejado) {
+  if (!o[nome]) { o[nome] = spriteAditivo(tracejado ? tres.tex.tracejado : tres.tex.anel); o.grupo.add(o[nome]); }
+  return o[nome];
+}
+function satelites3D(o) {
+  if (!o.satelites) {
+    o.satelites = Array.from({ length: 6 }, (_, i) => {
+      const m = new T3.Mesh(tres.geo.satelite, new T3.MeshBasicMaterial());
+      const incl = 0.5 + i * 0.37, nodo = i * 1.1;
+      m.userData.eu = new T3.Vector3(Math.cos(nodo), 0, Math.sin(nodo));
+      m.userData.ew = new T3.Vector3(-Math.sin(nodo) * Math.cos(incl), Math.sin(incl), Math.cos(nodo) * Math.cos(incl));
+      o.grupo.add(m);
+      return m;
+    });
+  }
+  return o.satelites;
+}
+function esconder(...objs) { for (const x of objs) if (x) x.visible = false; }
+
+function desenharSessoes3D(t, dt, ks) {
+  const agoraS = agora();
+  const lerpCor = 1 - Math.exp(-dt * 4);
+  const u = 1 / cam.k;
+  const escalaPx = A / (2 * Math.tan(FOV * Math.PI / 360)) * dpr;
+  const rotulos = [];
+  const vistos = new Set();
+  const p = new T3.Vector3(), c = new T3.Vector3(), sup = new T3.Vector3(), tmp = new T3.Vector3();
+  for (const s of sessoes.values()) {
+    vistos.add(s.id);
+    const o = sessao3D(s);
+    const n = nos.get(s.no);
+    if (!n || n.fora) { s.visivel = false; o.grupo.visible = false; continue; }
+    o.grupo.visible = true;
+    for (let i = 0; i < 3; i++) s.cor[i] = lerp(s.cor[i], s.alvoCor[i], lerpCor);
+    s.vivacidade = lerp(s.vivacidade, s.aberta ? 1 : 0, lerpCor);
+    const aceleracao = s.coluna === 'trabalhando' ? 2.4 : (s.aberta ? 1 : 0.55);
+    s.ang += s.dir * s.vel * aceleracao * dt * escalaMovimento;
+
+    const R = raioOrbita(s, n) * ks * u;
+    c.set(n.x, n.wh, n.y);
+    const posNaOrbita = (a, alvoV) => alvoV.copy(c).addScaledVector(o.eu, Math.cos(a) * R).addScaledVector(o.ew, Math.sin(a) * R);
+    posNaOrbita(s.ang, p);
+    o.pos.copy(p);
+
+    const idade = limitar((agoraS - (s.ultimaAtividade || 0)) / (JANELA_DIAS * 86400), 0, 1);
+    let alfa = s.aberta ? 1 : 0.06 + 0.5 * Math.pow(1 - idade, 1.3);
+    alfa = lerp(alfa, 1, s.vivacidade);
+    if (!s.casa) alfa *= 0.12;
+    const surgir = s.animarNascimento ? limitar((agoraS - s.nascimento) / 1.4, 0, 1) : 1;
+    const ease = 1 - Math.pow(1 - surgir, 3);
+    const pulsante = corPulsante(s, t);
+    const raioPonto = (s.aberta ? 4.6 : 3.3) * Math.max(0.85, ks) * (0.4 + 0.6 * ease);
+    const rw = raioPonto * u * 1.3;
+    s.alfa = alfa;
+
+    // lua: brilha na cor do estado
+    const trabalhando = s.coluna === 'trabalhando', atencao = s.coluna === 'atencao';
+    const pulsoTam = trabalhando && escalaMovimento >= 1 ? 1 + 0.16 * Math.sin(t * 3.2 + s.fase) : 1;
+    o.lua.position.copy(p);
+    o.lua.scale.setScalar(rw * pulsoTam);
+    corT(s.cor, o.lua.material.color);
+    for (let i = 0; i < 3; i++) corTmp[i] = s.cor[i] * (s.aberta ? 0.45 : 0.2);
+    corT(corTmp, o.lua.material.emissive);
+    o.lua.material.opacity = alfa * ease * (atencao ? pulsante : 1);
+
+    // halo
+    let raioHalo = raioPonto * 3.2, forcaHalo;
+    if (atencao) { raioHalo = raioPonto * (4.6 + (escalaMovimento < 1 ? 0 : 1.6 * Math.sin(t * 7 + s.fase))); forcaHalo = 0.95 * pulsante; }
+    else if (trabalhando) { forcaHalo = 0.38 * pulsante; raioHalo = raioPonto * 2.6; }
+    else if (s.coluna === 'suaVez') { forcaHalo = s.nova ? 0.95 : 0.4; raioHalo = raioPonto * (s.nova ? 4.6 : 3); }
+    else forcaHalo = 0.12 * s.vivacidade;
+    o.halo.position.copy(p);
+    o.halo.scale.setScalar(raioHalo * u * 2.4);
+    corT(s.alvoCor, o.halo.material.color);
+    o.halo.material.opacity = Math.min(1, forcaHalo * alfa * ease);
+
+    // orbita: so das abertas
+    if (s.aberta && s.casa) {
+      const orb = orbita3D(o);
+      orb.visible = true;
+      orb.position.copy(c);
+      orb.scale.setScalar(R);
+      corT(s.cor, orb.material.color);
+      orb.material.opacity = (s.id === selecionada || s === hover ? 0.5 : trabalhando ? 0.22 : 0.12) * ease;
+    } else esconder(o.orbita);
+
+    // trabalhando: rastro de cometa, feixe ate o planeta e particulas correndo por ele
+    if (trabalhando && s.casa) {
+      trabalho3D(o);
+      o.feixe.visible = o.particulas.visible = true;
+      sup.copy(p).sub(c).normalize().multiplyScalar(n.rw * 1.02).add(c);  // ponto na superficie do planeta
+      const pf = o.feixe.geometry.attributes.position, cf = o.feixe.geometry.attributes.color;
+      pf.setXYZ(0, p.x, p.y, p.z); pf.setXYZ(1, sup.x, sup.y, sup.z); pf.needsUpdate = true;
+      const brilhoFeixe = 0.55 + (escalaMovimento < 1 ? 0 : 0.3 * Math.sin(t * 9 + s.fase));
+      const k0 = s.cor;
+      cf.setXYZW(0, k0[0] / 255, k0[1] / 255, k0[2] / 255, 0.9 * brilhoFeixe);
+      cf.setXYZW(1, k0[0] / 255, k0[1] / 255, k0[2] / 255, 0.25 * brilhoFeixe);
+      cf.needsUpdate = true;
+      o.feixe.material.opacity = alfa * ease;
+      const pp = o.particulas.geometry.attributes.position, tam = o.particulas.geometry.attributes.aTam, al = o.particulas.geometry.attributes.aAlfa;
+      const movendo = escalaMovimento >= 1;
+      for (let i = 0; i < N_RASTRO; i++) {
+        posNaOrbita(s.ang - s.dir * 0.075 * (i + 1), tmp);
+        pp.setXYZ(i, tmp.x, tmp.y, tmp.z);
+        tam.setX(i, rw * 2.2 * (1 - i / N_RASTRO));
+        al.setX(i, movendo ? 0.75 * (1 - i / N_RASTRO) : 0);
+      }
+      for (let j = 0; j < N_PULSOS; j++) {
+        const f = ((t * 0.9 + j / N_PULSOS + s.fase) % 1);
+        const i = N_RASTRO + j;
+        pp.setXYZ(i, lerp(p.x, sup.x, f), lerp(p.y, sup.y, f), lerp(p.z, sup.z, f));
+        tam.setX(i, rw * 1.3);
+        al.setX(i, movendo ? Math.sin(f * Math.PI) * 0.95 : 0);
+      }
+      pp.needsUpdate = tam.needsUpdate = al.needsUpdate = true;
+      corT(s.cor, o.particulas.material.uniforms.uCor.value);
+      o.particulas.material.uniforms.uEscala.value = escalaPx;
+    } else esconder(o.feixe, o.particulas);
+
+    // precisa de voce: farol vermelho subindo da lua
+    if (atencao && s.casa) {
+      const f = farol3D(o);
+      f.visible = true;
+      f.position.copy(p);
+      f.scale.set(rw * 0.35, 140 * u * Math.max(0.85, ks), rw * 0.35);
+      corT(COR.atencao, f.material.color);
+      f.material.opacity = (0.2 + 0.4 * pulsante) * alfa;
+    } else esconder(o.farol);
+
+    // subagentes: satelites rapidos em orbitas inclinadas em volta da lua
+    const coresSat = coresSatelites(s);
+    const nSat = Math.min(coresSat.length, 6);
+    if (nSat) {
+      const sats = satelites3D(o);
+      for (let i = 0; i < 6; i++) {
+        const m = sats[i];
+        m.visible = i < nSat;
+        if (i >= nSat) continue;
+        const a = t * 4.2 * (escalaMovimento < 1 ? 0.3 : 1) + (i * 6.2832) / nSat;
+        const rs = rw * (2.1 + (i % 2) * 0.6);
+        m.position.copy(p).addScaledVector(m.userData.eu, Math.cos(a) * rs).addScaledVector(m.userData.ew, Math.sin(a) * rs);
+        m.scale.setScalar(rw * 0.32);
+        corT(coresSat[i], m.material.color);
+      }
+    } else if (o.satelites) esconder(...o.satelites);
+
+    // marcas: selecao (tracejada, girando), busca, surgimento e mudanca de estado (anel que expande)
+    const selec = s.id === selecionada;
+    if (selec) {
+      const a = anel3D(o, 'selecao', true);
+      a.visible = true; a.position.copy(p);
+      a.scale.setScalar(rw * 4.2 + (escalaMovimento < 1 ? 0 : Math.sin(t * 3) * u));
+      a.material.opacity = 0.95; a.material.rotation += dt * 0.8;
+    } else esconder(o.selecao);
+    if (busca && s.casa) {
+      const a = anel3D(o, 'busca', false);
+      a.visible = true; a.position.copy(p); a.scale.setScalar(rw * 3.2); a.material.opacity = 0.8;
+    } else esconder(o.busca);
+    const dtPulso = agoraS - s.pulso;
+    let pulsoAnel = -1;
+    if (s.animarNascimento && surgir < 1) pulsoAnel = surgir;
+    else if (s.pulso && dtPulso < 1.6 && escalaMovimento >= 1) pulsoAnel = dtPulso / 1.6;
+    if (pulsoAnel >= 0) {
+      const a = anel3D(o, 'pulso', false);
+      a.visible = true; a.position.copy(p);
+      a.scale.setScalar(rw * 2 + pulsoAnel * 34 * u * 2);
+      corT(s.alvoCor, a.material.color);
+      a.material.opacity = (1 - pulsoAnel) * 0.85;
+    } else esconder(o.pulso);
+
+    // projecao para os rotulos, a dica e os cliques
+    const [sx, sy, z] = paraTela3(p.x, p.y, p.z);
+    s.sx = sx; s.sy = sy;
+    s.sr = Math.max(3, rw * pxPorUnidade(p.x, p.y, p.z));
+    s.angTela = Math.atan2(sy - n.sy, sx - n.sx);
+    s.wx = p.x; s.wz = p.z;
+    s.visivel = z <= 1;
+    if (s.visivel && querRotulo(s, ease, agoraS)) rotulos.push(s);
+  }
+  sincronizar(tres.sessoes, vistos);
+  return rotulos;
+}
+
+function desenharCena3D(t, dt, ks) {
+  const D = tres.D;
+  tres.cena.fog.near = D * 1.15;
+  tres.cena.fog.far = D * 3.4;
+  let passo = 160;
+  while (passo * cam.k < 40) passo *= 2;
+  const ug = tres.grade.material.uniforms;
+  ug.uPasso.value = passo;
+  ug.uCentro.value.set(cam.x, cam.y);
+  ug.uRaio.value = D * 2.2;
+  ug.uAlfa.value = limitar((passo * cam.k - 40) / 40, 0, 1) * 0.07 + 0.03;
+  tres.grade.position.set(cam.x, 0, cam.y);
+  tres.grade.scale.set(D * 2.2, 1, D * 2.2);
+  const ue = tres.estrelas.material.uniforms;
+  ue.uCentro.value.set(cam.x, 0, cam.y);
+  ue.uTam.value = D * 10;
+  ue.uPx.value = dpr;
+  ue.uTempo.value = t;
+  ue.uCintila.value = escalaMovimento < 1 ? 0 : 1;
+
+  desenharRegioes3D();
+  desenharNos3D(t, dt, ks);
+  const rotulos = desenharSessoes3D(t, dt, ks);
+  tres.renderer.render(tres.cena, tres.camera);
+  return rotulos;
+}
+
+function definirModo3D(sim) {
+  preferir3D = sim;
+  try { localStorage.setItem('mapa.modo', sim ? '3d' : '2d'); } catch (_) { /* opcional */ }
+  document.getElementById('modo-3d').setAttribute('aria-pressed', String(usar3D()));
+}
+document.getElementById('modo-3d').addEventListener('click', () => { definirModo3D(!preferir3D); enquadrar(); });
 
 let ultimoQuadro = performance.now();
 let acumFps = 0, quadros = 0;
@@ -1420,20 +2160,38 @@ function quadro(agoraMs) {
 
   // camera suave
   const f = 1 - Math.exp(-dt * 9);
+  const em3D = usar3D();
   if (seguindo) {
     const s = sessoes.get(seguindo);
-    if (s && s.visivel) { const [wx, wy] = paraMundo(s.sx, s.sy); alvo.x = wx; alvo.y = wy; }
+    if (s && s.visivel) {
+      const [wx, wy] = em3D && s.wx != null ? [s.wx, s.wz] : paraMundo(s.sx, s.sy);
+      alvo.x = wx; alvo.y = wy;
+    }
   }
   cam.x = lerp(cam.x, alvo.x, f); cam.y = lerp(cam.y, alvo.y, f);
   cam.k = Math.exp(lerp(Math.log(cam.k), Math.log(alvo.k), f));
+  cam.az = lerp(cam.az, alvo.az, f); cam.el = lerp(cam.el, alvo.el, f);
 
+  if (canvas3d.hidden === em3D) {
+    canvas3d.hidden = !em3D;
+    document.getElementById('modo-3d').setAttribute('aria-pressed', String(em3D));
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  desenharFundo(t);
-  desenharRegioes(t);
   const ks = escalaVisual();
-  desenharNos(t, ks);
-  desenharSessoes(t, dt, ks);
-  desenharEtiquetasNo(ks);
+  if (em3D) {
+    atualizarCamera3D();
+    ctx.clearRect(0, 0, L, A);
+    const rotulos = desenharCena3D(t, dt, ks);
+    desenharNomesRegioes3D();
+    desenharRotulosSessoes(rotulos, ks, agora());
+    desenharEtiquetasNo(ks);
+  } else {
+    desenharFundo(t);
+    desenharRegioes(t);
+    desenharNos(t, ks);
+    desenharSessoes(t, dt, ks);
+    desenharEtiquetasNo(ks);
+  }
 
   requestAnimationFrame(quadro);
 }
@@ -1443,6 +2201,7 @@ function aoRedimensionar() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   L = window.innerWidth; A = window.innerHeight;
   canvas.width = Math.round(L * dpr); canvas.height = Math.round(A * dpr);
+  if (tres) { tres.renderer.setPixelRatio(dpr); tres.renderer.setSize(L, A, false); }
 }
 window.addEventListener('resize', aoRedimensionar);
 
@@ -1472,11 +2231,14 @@ function regiaoEm(px, py) {
 function ptr(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 
 canvas.addEventListener('pointerdown', e => {
-  if (e.button !== 0) return;
+  // 3D: shift+arrastar ou botao do meio giram e inclinam a camera
+  const girar = usar3D() && (e.button === 1 || (e.button === 0 && e.shiftKey));
+  if (e.button !== 0 && !girar) return;
+  if (girar) e.preventDefault();  // botao do meio: sem rolagem automatica
   canvas.focus({ preventScroll: true });
   const [px, py] = ptr(e);
   const s = sessaoEm(px, py), n = s ? null : noEm(px, py);
-  arrasto = { tipo: n ? 'no' : 'fundo', no: n, s, x0: px, y0: py, ux: px, uy: py, moveu: false };
+  arrasto = { tipo: girar ? 'girar' : n ? 'no' : 'fundo', no: n, s, x0: px, y0: py, ux: px, uy: py, moveu: false };
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* evento sintetico ou ponteiro inativo */ }
 });
 canvas.addEventListener('pointermove', e => {
@@ -1484,12 +2246,23 @@ canvas.addEventListener('pointermove', e => {
   if (arrasto) {
     const dx = px - arrasto.ux, dy = py - arrasto.uy;
     if (!arrasto.moveu && Math.hypot(px - arrasto.x0, py - arrasto.y0) > 4) arrasto.moveu = true;
-    if (arrasto.moveu && !arrasto.s) {
+    if (arrasto.moveu && arrasto.tipo === 'girar') {
+      cam.az = alvo.az = cam.az - dx * 0.006;
+      cam.el = alvo.el = limitar(cam.el + dy * 0.005, EL_MIN, EL_MAX);
+      atualizarCamera3D();
+    } else if (arrasto.moveu && !arrasto.s) {
+      // quanto o chao andou sob o ponteiro (no 3D, pela camera)
+      let mx = dx / cam.k, my = dy / cam.k;
+      if (usar3D()) {
+        const [x0, y0] = paraMundo(arrasto.ux, arrasto.uy), [x1, y1] = paraMundo(px, py);
+        mx = x1 - x0; my = y1 - y0;
+      }
       if (arrasto.tipo === 'no') {
-        arrasto.no.x += dx / cam.k; arrasto.no.y += dy / cam.k;
+        arrasto.no.x += mx; arrasto.no.y += my;
       } else {
-        cam.x -= dx / cam.k; cam.y -= dy / cam.k; alvo.x = cam.x; alvo.y = cam.y; alvo.k = cam.k;
+        cam.x -= mx; cam.y -= my; alvo.x = cam.x; alvo.y = cam.y; alvo.k = cam.k;
         seguindo = null;
+        if (usar3D()) atualizarCamera3D();
       }
     }
     arrasto.ux = px; arrasto.uy = py;
@@ -1524,8 +2297,16 @@ canvas.addEventListener('wheel', e => {
   const [px, py] = ptr(e);
   const fator = Math.exp(-limitar(e.deltaY, -300, 300) * 0.0016);
   const k = limitar(alvo.k * fator, 0.06, 6);
-  const wx = (px - L / 2) / alvo.k + alvo.x, wy = (py - A / 2) / alvo.k + alvo.y;
-  alvo.k = k; alvo.x = wx - (px - L / 2) / k; alvo.y = wy - (py - A / 2) / k;
+  if (usar3D()) {
+    // homotetia em volta do ponto do chao sob o ponteiro: ele fica parado na tela
+    configurarCamera(tres.camAlvo, alvo);
+    const [wx, wy] = mundoNaTela(tres.camAlvo, px, py);
+    const r = alvo.k / k;
+    alvo.x = wx + (alvo.x - wx) * r; alvo.y = wy + (alvo.y - wy) * r; alvo.k = k;
+  } else {
+    const wx = (px - L / 2) / alvo.k + alvo.x, wy = (py - A / 2) / alvo.k + alvo.y;
+    alvo.k = k; alvo.x = wx - (px - L / 2) / k; alvo.y = wy - (py - A / 2) / k;
+  }
   seguindo = null;
 }, { passive: false });
 canvas.addEventListener('dblclick', e => {
@@ -1540,7 +2321,8 @@ document.addEventListener('keydown', e => {
   const emCampo = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
   if (e.key === 'Escape') { busca = ''; document.getElementById('busca').value = ''; aplicarBusca(''); fecharDetalhe(); document.activeElement.blur(); return; }
   if (emCampo) return;
-  if (e.key === '0') enquadrar();
+  if (e.key === '0') { alvo.az = 0; alvo.el = EL_PADRAO; enquadrar(); }
+  else if (e.key === 'v' || e.key === 'V') { definirModo3D(!preferir3D); enquadrar(); }
   else if (!e.ctrlKey && !e.metaKey && e.key >= '1' && e.key <= '9' && +e.key - 2 < grandes.length) definirFoco([null, ...grandes][+e.key - 1]);
   else if (e.key === '/') { e.preventDefault(); document.getElementById('busca').focus(); }
   else if (e.key === '+' || e.key === '=') alvo.k = limitar(alvo.k * 1.25, 0.06, 6);
@@ -2947,6 +3729,8 @@ function mostrarDica(e, s, n) {
     dica.append(el('b', null, tituloCurto(s, 60)));
     dica.append(el('small', null, projetoDe(s) + ' · ' + NOME_COLUNA[s.coluna]));
     dica.append(el('small', null, tempoDe(s, agora())));
+    const fe = ferramentaDe(s, agora(), 70);
+    if (fe) dica.append(el('small', null, fe));
   } else {
     dica.append(el('b', null, nomeExibido(n.nome)));
     dica.append(el('small', null, tr('{0} abertas de {1} sessões', n.abertas, n.total)));
@@ -2990,11 +3774,14 @@ function atualizarLista(forcar) {
     const ponto = el('span', 'pt'); ponto.style.background = rgba(COR[s.coluna], 1); ponto.style.boxShadow = '0 0 8px ' + rgba(COR[s.coluna], 0.8);
     const meio = el('span', 'tt', tituloCurto(s, 44));
     meio.append(el('span', 'pj', projetoDe(s)));
+    const fe = el('span', 'fe', ferramentaDe(s, agora(), 60));
+    fe.hidden = !fe.textContent;
+    meio.append(fe);
     const tempo = el('span', 'tp', tempoDe(s, agora()));
     b.append(ponto, meio, tempo);
     b.addEventListener('click', () => { selecionar(s.id); centralizar(s); abrirConversaDaSessao(s); });
     cont.append(b);
-    refsTempo.push([s, tempo]);
+    refsTempo.push([s, tempo, fe]);
   }
 }
 document.getElementById('alca').addEventListener('click', () => {
@@ -3281,6 +4068,8 @@ function renderUso() {
   const corpo = document.getElementById('uso-corpo');
   const aneis = document.getElementById('uso-aneis');
   corpo.textContent = '';
+  // nome do plano (Ultra, Max...); no Ultra a janela de 5 horas nao vem, so a semanal
+  document.getElementById('uso-plano').textContent = usoDados && usoDados.plano ? ' · ' + usoDados.plano : '';
   if (!usoDados || !usoDados.disponivel) {
     corpo.append(el('div', 'nota', tr('Sem dados ainda: o uso chega pelo status line depois da primeira resposta de uma sessão.')));
     aneis.hidden = true;
@@ -3350,7 +4139,10 @@ function tique() {
   const d = new Date();
   document.getElementById('relogio').textContent = d.toLocaleTimeString(LOCALE);
   const t = agora();
-  for (const [s, e] of refsTempo) { const v = tempoDe(s, t); if (e.textContent !== v) e.textContent = v; }
+  for (const [s, e, fe] of refsTempo) {
+    const v = tempoDe(s, t); if (e.textContent !== v) e.textContent = v;
+    const f = ferramentaDe(s, t, 60); if (fe.textContent !== f) { fe.textContent = f; fe.hidden = !f; }
+  }
   if (selecionada) { const s = sessoes.get(selecionada); if (s) atualizarDetalhe(false); atualizarTemposExtra(); }
   tiqueUso();
   for (const term of terminais.values()) atualizarStatusConversa(term);
@@ -3373,6 +4165,8 @@ let primeiroEnquadre = true;
 foco = lerFocoDaUrl();
 sincronizarFoco();
 buscarUso();
+tres = iniciar3D();
+if (!tres) document.getElementById('modo-3d').hidden = true;  // sem WebGL: so o mapa 2D
 aoRedimensionar();
 canvas.style.cursor = 'grab';
 requestAnimationFrame(quadro);
